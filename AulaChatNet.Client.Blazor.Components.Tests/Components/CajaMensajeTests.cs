@@ -3,6 +3,7 @@ using AulaChatNet.Client.Blazor.Components.Services;
 using AulaChatNet.Client.Blazor.Components.Shared;
 using AulaChatNet.Shared.Comandos;
 using AulaChatNet.Shared.Configuracion;
+using AulaChatNet.Shared.Errors;
 using Bunit;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -61,7 +62,7 @@ public class CajaMensajeTests : BunitContext {
     [Test]
     public async Task EnviarTextoValido_LlamaALaStoreYBorraElCampo() {
         // Arrange
-        _store.Mock.Setup(s => s.EnviarAsync("hola")).ReturnsAsync((string?)null);
+        _store.Mock.Setup(s => s.EnviarAsync("hola")).ReturnsAsync(true);
         IRenderedComponent<CajaMensaje> cut = Render<CajaMensaje>();
         cut.Find("input.caja-entrada").Input("hola");
 
@@ -105,7 +106,7 @@ public class CajaMensajeTests : BunitContext {
     public void SiFallaLaConexion_ElAvisoVaAlFlujoDeMensajes() {
         // Arrange: el campo está perfecto; lo que falla es la conexión
         _store.Mock.Setup(s => s.EnviarAsync("hola"))
-            .ReturnsAsync("Sin conexión con el servidor");
+            .ReturnsAsync(new ConnectionError("Sin conexión con el servidor"));
         IRenderedComponent<CajaMensaje> cut = Render<CajaMensaje>();
         cut.Find("input.caja-entrada").Input("hola");
 

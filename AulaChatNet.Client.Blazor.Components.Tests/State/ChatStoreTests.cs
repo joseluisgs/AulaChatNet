@@ -1,6 +1,8 @@
 using AulaChatNet.Client.Blazor.Components.State;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 
 namespace AulaChatNet.Client.Blazor.Components.Tests.State;
@@ -57,13 +59,13 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        ResultadoConexion resultado = await store.ConectarAsync("Ana", "#general");
+        Result<bool, DomainError> resultado = await store.ConectarAsync("Ana", "#general");
 
-        // Assert: HayServidor=false → el caller NO debe repreguntar el nick,
+        // Assert: un ConnectionError → el caller NO debe repreguntar el nick,
         // solo ofrecer reintento. Y en el mensaje: palabras de usuario.
-        resultado.HayServidor.Should().BeFalse();
-        resultado.Exitoso.Should().BeFalse();
-        resultado.Error.Should()
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConnectionError>();
+        fallo.Message.Should()
             .StartWith("No se pudo conectar con el servidor")
             .And.NotContain("Exception")
             .And.NotContain("HttpRequest");
@@ -88,11 +90,11 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        string? error = await store.EnviarAsync("hola");
+        Result<bool, DomainError> resultado = await store.EnviarAsync("hola");
 
         // Assert: InvokeAsync LANZA con la conexión caída; la store lo
-        // convierte al patrón string? con mensaje de usuario
-        error.Should().Be("Sin conexión con el servidor");
+        // convierte a la hoja ConnectionError con mensaje de usuario
+        FalloDeRed(resultado).Should().Be("Sin conexión con el servidor");
     }
 
     [Test]
@@ -101,10 +103,10 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        string? error = await store.CambiarCanalAsync("#daw");
+        Result<bool, DomainError> resultado = await store.CambiarCanalAsync("#daw");
 
         // Assert
-        error.Should().Be("Sin conexión con el servidor");
+        FalloDeRed(resultado).Should().Be("Sin conexión con el servidor");
         Capturar(store.CanalActual).Should().BeNull("el canal no cambió sin conexión");
     }
 
@@ -114,10 +116,10 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        string? error = await store.CambiarNickAsync("Anita");
+        Result<bool, DomainError> resultado = await store.CambiarNickAsync("Anita");
 
         // Assert
-        error.Should().Be("Sin conexión con el servidor");
+        FalloDeRed(resultado).Should().Be("Sin conexión con el servidor");
     }
 
     [Test]
@@ -126,10 +128,13 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        string? error = await store.ReconectarAsync();
+        Result<bool, DomainError> resultado = await store.ReconectarAsync();
 
-        // Assert: sin identidad no hay nada que re-registrar (y se le DICE al usuario)
-        error.Should().Be("No hay ninguna sesión previa para reconectar");
+        // Assert: sin identidad no hay nada que re-registrar (y se le DICE al
+        // usuario) — y como no es culpa de la red, NO es un ConnectionError
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No hay ninguna sesión previa para reconectar");
     }
 
     [Test]
@@ -225,13 +230,31 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        string? error = await store.EnviarPrivadoAsync("Luis", "hola");
+        Result<bool, DomainError> resultado = await store.EnviarPrivadoAsync("Luis", "hola");
 
         // Assert: palabras de usuario, jamás el tipo de la excepción
-        error.Should().Be("Sin conexión con el servidor");
+        FalloDeRed(resultado).Should().Be("Sin conexión con el servidor");
     }
 
-    // ── Ayudante ──
+    // ── Ayudantes ──
+
+    /// <summary>
+    ///     Comprueba que el resultado es UN FALLO DE RED y devuelve su mensaje:
+    ///     es el caso que más se repite en esta suite (servidor caído). Primero
+    ///     se extrae la hoja con pattern matching —un union tiene un solo tipo
+    ///     en tiempo de ejecución, así que <c>BeOfType</c> no valdría sobre él—
+    ///     y después ya se puede asertar sobre el tipo concreto.
+    /// </summary>
+    /// <param name="resultado">Resultado devuelto por la store.</param>
+    /// <returns>El mensaje en español del <c>ConnectionError</c>.</returns>
+    private static string FalloDeRed(Result<bool, DomainError> resultado) {
+        if (resultado is not DomainError fallo) {
+            throw new InvalidOperationException("Se esperaba un fallo de red, pero la operación salió bien");
+        }
+
+        fallo.Should().BeOfType<ConnectionError>();
+        return fallo.Message;
+    }
 
     /// <summary>Lee el valor ACTUAL de un observable (el BehaviorSubject lo guarda).</summary>
     private static T Capturar<T>(IObservable<T> fuente) {
@@ -344,11 +367,11 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act: InvokeAsync LANZA con la conexión caída; la store lo
-        // convierte al patrón string? con mensaje de usuario
-        string? error = await store.EditarMensajeAsync(Guid.NewGuid(), "Texto nuevo");
+        // convierte a la hoja ConnectionError con mensaje de usuario
+        Result<bool, DomainError> resultado = await store.EditarMensajeAsync(Guid.NewGuid(), "Texto nuevo");
 
         // Assert
-        error.Should().Be("Sin conexión con el servidor");
+        FalloDeRed(resultado).Should().Be("Sin conexión con el servidor");
     }
 
     [Test]
@@ -357,10 +380,10 @@ public class ChatStoreTests {
         using var store = new ChatStore(UrlMuerta, Config());
 
         // Act
-        string? error = await store.BorrarMensajeAsync(Guid.NewGuid());
+        Result<bool, DomainError> resultado = await store.BorrarMensajeAsync(Guid.NewGuid());
 
         // Assert
-        error.Should().Be("Sin conexión con el servidor");
+        FalloDeRed(resultado).Should().Be("Sin conexión con el servidor");
     }
 
     [Test]

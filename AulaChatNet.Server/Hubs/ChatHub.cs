@@ -3,7 +3,9 @@ using AulaChatNet.Server.Services;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
+using AulaChatNet.Shared.Results;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Options;
 
@@ -46,10 +48,14 @@ namespace AulaChatNet.Server.Hubs;
 /// <example>
 ///     ws://localhost:5030/hubs/chat
 ///     <code>
-/// await conexion.InvokeAsync(ChatHubMetodos.Conectar, "Ana", "#smr"); // → null si OK
-/// await conexion.InvokeAsync(ChatHubMetodos.CambiarCanal, "#daw");    // → null si OK
-/// await conexion.InvokeAsync(ChatHubMetodos.Enviar, "Buenas");        // → null si OK
+/// await conexion.InvokeAsync(ChatHubMetodos.Conectar, "Ana", "#smr"); // → true si OK
+/// await conexion.InvokeAsync(ChatHubMetodos.CambiarCanal, "#daw");    // → true si OK
+/// await conexion.InvokeAsync(ChatHubMetodos.Enviar, "Buenas");        // → true si OK
 /// </code>
+///     Cada retorno es un <c>Result&lt;bool, DomainError&gt;</c>: el caso de éxito
+///     es <c>true</c> y el de error, la hoja concreta del dominio (con su mensaje
+///     en español), que SignalR serializa con su discriminador <c>tipo</c> para
+///     que el cliente sepa QUÉ falló y decida el flujo.
 /// </example>
 public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatConfig> opciones, ILogger<ChatHub> logger)
     : Hub {
@@ -71,8 +77,14 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     /// </summary>
     /// <param name="usuario">Nombre elegido (se recorta y se valida con ChatConfig).</param>
     /// <param name="canal">Canal a entrar (opcional; si se omite, el por defecto de la config).</param>
-    /// <returns>null si todo fue correcto; el mensaje de error si no (el cliente se desconecta).</returns>
-    public async Task<string?> ConnectAsync(string? usuario, string? canal = null) {
+    /// <returns>
+    ///     <c>true</c> si todo fue correcto; si no, la hoja de error que explica
+    ///     el motivo (<see cref="NotFoundError" /> para un canal inexistente,
+    ///     <see cref="ValidationError" /> para un nombre inválido y
+    ///     <see cref="ConflictError" /> si el nombre ya está en uso). El cliente
+    ///     se desconecta en todos los casos menos en el primero.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> ConnectAsync(string? usuario, string? canal = null) {
         usuario = usuario?.Trim() ?? string.Empty;
 
         // Si no indican canal, se entra al primero de la configuración
@@ -84,18 +96,28 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
             logger.LogWarning(
                 "Registro rechazado ({ConnectionId}): {Error}", Context.ConnectionId, errorCanal);
 
-            return errorCanal;
+            return new NotFoundError(errorCanal);
         }
 
-        // Una sola expresión: valida el nombre Y lo registra en el canal
-        string? error = Config.ValidarUsuario(usuario)
-                        ?? store.AddUsuario(canalCanonico, usuario, Context.ConnectionId);
+        // Primero la FORMA del nombre (ChatConfig) y después la UNICIDAD en el
+        // canal (store): cada rechazo lleva su TIPO de error, y el tipo es lo
+        // que al cliente le dice si debe volver a preguntar el nick o no
+        string? errorValidacion = Config.ValidarUsuario(usuario);
 
-        if (error is not null) {
+        if (errorValidacion is not null) {
             logger.LogWarning(
-                "Registro rechazado ({ConnectionId}): {Error}", Context.ConnectionId, error);
+                "Registro rechazado ({ConnectionId}): {Error}", Context.ConnectionId, errorValidacion);
 
-            return error;
+            return new ValidationError(errorValidacion);
+        }
+
+        DomainError? errorRegistro = store.AddUsuario(canalCanonico, usuario, Context.ConnectionId);
+
+        if (errorRegistro is not null) {
+            logger.LogWarning(
+                "Registro rechazado ({ConnectionId}): {Error}", Context.ConnectionId, errorRegistro);
+
+            return errorRegistro;
         }
 
         logger.LogInformation(
@@ -128,7 +150,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
         //    para la línea de estado de cada cliente
         await Clients.All.SendAsync(ChatHubEventos.EstadisticasActualizadas, store.GetEstadisticas());
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -136,12 +158,17 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     ///     salida (en el canal viejo) y entrada (en el nuevo).
     /// </summary>
     /// <param name="canal">Canal de destino (se valida contra la configuración).</param>
-    /// <returns>null si el cambio fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> CambiarCanalAsync(string? canal) {
+    /// <returns>
+    ///     <c>true</c> si el cambio fue correcto (o si ya estabas en ese canal);
+    ///     si no, <see cref="BusinessRuleError" /> si no estás registrado,
+    ///     <see cref="NotFoundError" /> si el canal no existe o el error que
+    ///     devuelva el store.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> CambiarCanalAsync(string? canal) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         string? canalNuevo = Config.EncontrarCanal(canal);
@@ -151,15 +178,15 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
             logger.LogWarning(
                 "Cambio de canal rechazado ({ConnectionId}): {Error}", Context.ConnectionId, errorCanal);
 
-            return errorCanal;
+            return new NotFoundError(errorCanal);
         }
 
         // Ya está en ese canal: no se emite nada (el cliente solo repinta)
         if (string.Equals(canalNuevo, conexion.Canal, StringComparison.OrdinalIgnoreCase)) {
-            return null;
+            return true;
         }
 
-        string? error = store.CambiarCanal(Context.ConnectionId, canalNuevo);
+        DomainError? error = store.CambiarCanal(Context.ConnectionId, canalNuevo);
 
         if (error is not null) {
             logger.LogWarning(
@@ -204,7 +231,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
         // Estadísticas globales a TODOS: los contadores por sala han cambiado
         await Clients.All.SendAsync(ChatHubEventos.EstadisticasActualizadas, store.GetEstadisticas());
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -212,31 +239,36 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     ///     (como "Cambiar apodo" de Discord), con el aviso correspondiente.
     /// </summary>
     /// <param name="nuevoNick">Nuevo nombre (se recorta y se valida con ChatConfig).</param>
-    /// <returns>null si el cambio fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> CambiarNickAsync(string? nuevoNick) {
+    /// <returns>
+    ///     <c>true</c> si el cambio fue correcto (o si era el mismo nombre); si
+    ///     no, <see cref="BusinessRuleError" /> si no estás registrado,
+    ///     <see cref="ValidationError" /> si el nombre no pasa la validación o
+    ///     <see cref="ConflictError" /> si ya lo tiene otra persona.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> CambiarNickAsync(string? nuevoNick) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         nuevoNick = nuevoNick?.Trim() ?? string.Empty;
 
-        string? error = Config.ValidarUsuario(nuevoNick);
+        string? errorValidacion = Config.ValidarUsuario(nuevoNick);
 
-        if (error is not null) {
+        if (errorValidacion is not null) {
             logger.LogWarning(
-                "Cambio de nick rechazado ({ConnectionId}): {Error}", Context.ConnectionId, error);
+                "Cambio de nick rechazado ({ConnectionId}): {Error}", Context.ConnectionId, errorValidacion);
 
-            return error;
+            return new ValidationError(errorValidacion);
         }
 
         // Mismo nombre (ignorando mayúsculas): no se emite nada
         if (string.Equals(conexion.Usuario, nuevoNick, StringComparison.OrdinalIgnoreCase)) {
-            return null;
+            return true;
         }
 
-        error = store.CambiarNick(Context.ConnectionId, nuevoNick);
+        DomainError? error = store.CambiarNick(Context.ConnectionId, nuevoNick);
 
         if (error is not null) {
             logger.LogWarning(
@@ -259,7 +291,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
         await Clients.Group(conexion.Canal).SendAsync(
             ChatHubEventos.ListaUsuariosActualizada, store.GetUsuarios(conexion.Canal));
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -316,8 +348,12 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     ///     Difunde un mensaje del usuario registrado al grupo de SU canal.
     /// </summary>
     /// <param name="texto">Texto escrito (se valida con ChatConfig).</param>
-    /// <returns>null si todo fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> SendAsync(string? texto) {
+    /// <returns>
+    ///     <c>true</c> si el mensaje salió; si no, <see cref="BusinessRuleError" />
+    ///     si no estás registrado o se superó la cuota de ráfagas, o
+    ///     <see cref="ValidationError" /> si el texto no es válido.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> SendAsync(string? texto) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
@@ -325,17 +361,18 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Mensaje rechazado: la conexión {ConnectionId} no está registrada",
                 Context.ConnectionId);
 
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         texto = texto?.Trim() ?? string.Empty;
 
-        string? error = Config.ValidarMensaje(texto);
+        string? errorValidacion = Config.ValidarMensaje(texto);
 
-        if (error is not null) {
-            logger.LogWarning("Mensaje rechazado de {Usuario}: {Error}", conexion.Usuario, error);
+        if (errorValidacion is not null) {
+            logger.LogWarning(
+                "Mensaje rechazado de {Usuario}: {Error}", conexion.Usuario, errorValidacion);
 
-            return error;
+            return new ValidationError(errorValidacion);
         }
 
         // Control de ráfagas (Fase 4.1): DESPUÉS de validar — un mensaje
@@ -346,7 +383,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Ráfaga: {Usuario} superó el límite de mensajes en {Canal}",
                 conexion.Usuario, conexion.Canal);
 
-            return Config.AvisoRafaga;
+            return new BusinessRuleError(Config.AvisoRafaga);
         }
 
         var mensaje = new MensajeDto(
@@ -367,7 +404,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
         // sale nombrado, para que su cliente pite y parpadee
         await NotificarMencionesAsync(conexion, mensaje);
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -451,8 +488,11 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     ///         </list>
     ///     </remarks>
     /// </summary>
-    /// <returns>null si estaba registrado; el mensaje de error si no.</returns>
-    public async Task<string?> EscribiendoAsync() {
+    /// <returns>
+    ///     <c>true</c> si la señal se emitió; <see cref="BusinessRuleError" />
+    ///     si la conexión no estaba registrada.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> EscribiendoAsync() {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
@@ -460,7 +500,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Señal de escritura rechazada: la conexión {ConnectionId} no está registrada",
                 Context.ConnectionId);
 
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         // Log a nivel Debug a propósito: una señal por segundo y persona no
@@ -471,7 +511,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
         await Clients.OthersInGroup(conexion.Canal).SendAsync(
             ChatHubEventos.Escribiendo, conexion.Usuario);
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -510,8 +550,13 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     /// </summary>
     /// <param name="idMensaje">Identificador del mensaje a reaccionar.</param>
     /// <param name="emoji">Emoji escrito por el cliente (se canoniciza y se valida aquí).</param>
-    /// <returns>null si el alterna fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> ReaccionarAsync(Guid idMensaje, string? emoji) {
+    /// <returns>
+    ///     <c>true</c> si el alterna fue correcto; si no,
+    ///     <see cref="BusinessRuleError" /> si no estás registrado,
+    ///     <see cref="ValidationError" /> si el emoji no está en la lista admitida
+    ///     o <see cref="NotFoundError" /> si el mensaje ya no está en el canal.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> ReaccionarAsync(Guid idMensaje, string? emoji) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
@@ -519,7 +564,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Reacción rechazada: la conexión {ConnectionId} no está registrada",
                 Context.ConnectionId);
 
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         string? canonico = EmojisReaccion.Canonico(emoji);
@@ -528,7 +573,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
             logger.LogWarning(
                 "Reacción rechazada de {Usuario}: emoji no admitido", conexion.Usuario);
 
-            return $"Emoji no admitido. Usa: {EmojisReaccion.ListaLegible}";
+            return new ValidationError($"Emoji no admitido. Usa: {EmojisReaccion.ListaLegible}");
         }
 
         ReaccionesMensajeDto? estado = store.AlternarReaccion(conexion.Canal, idMensaje, canonico, conexion.Usuario);
@@ -538,7 +583,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Reacción rechazada de {Usuario}: el mensaje {IdMensaje} no está en {Canal}",
                 conexion.Usuario, idMensaje, conexion.Canal);
 
-            return "Ese mensaje ya no está en el canal";
+            return new NotFoundError("Ese mensaje ya no está en el canal");
         }
 
         logger.LogInformation(
@@ -547,7 +592,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
 
         await Clients.Group(conexion.Canal).SendAsync(ChatHubEventos.ReaccionActualizada, estado);
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -586,8 +631,13 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     /// </remarks>
     /// <param name="idMensaje">Identificador del mensaje a editar.</param>
     /// <param name="texto">Nuevo texto (se valida con ChatConfig).</param>
-    /// <returns>null si todo fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> EditarMensajeAsync(Guid idMensaje, string? texto) {
+    /// <returns>
+    ///     <c>true</c> si la edición salió; si no, la hoja que explica el motivo
+    ///     —<see cref="BusinessRuleError" /> para no registrado, mensaje ajeno o
+    ///     mensaje de sistema, <see cref="ValidationError" /> para un texto
+    ///     inválido y <see cref="NotFoundError" /> si ya no está en el canal—.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> EditarMensajeAsync(Guid idMensaje, string? texto) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
@@ -595,31 +645,34 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Edición rechazada: la conexión {ConnectionId} no está registrada",
                 Context.ConnectionId);
 
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         texto = texto?.Trim() ?? string.Empty;
 
-        string? error = Config.ValidarMensaje(texto);
+        string? errorValidacion = Config.ValidarMensaje(texto);
 
-        if (error is not null) {
-            logger.LogWarning("Edición rechazada de {Usuario}: {Error}", conexion.Usuario, error);
+        if (errorValidacion is not null) {
+            logger.LogWarning(
+                "Edición rechazada de {Usuario}: {Error}", conexion.Usuario, errorValidacion);
 
-            return error;
+            return new ValidationError(errorValidacion);
         }
 
-        (MensajeDto? mensaje, string? errorEdicion) = await store.EditarMensajeAsync(
+        (MensajeDto? mensaje, DomainError? errorEdicion) = await store.EditarMensajeAsync(
             conexion.Canal, idMensaje, texto, conexion.Usuario);
 
         // El store nunca devuelve (null, null): o hay mensaje, o hay error.
         // Esta guarda deja además a las dos variables estrechadas para
-        // compilar sin advertencias de nulabilidad
+        // compilar sin advertencias de nulabilidad. Ojo: un Result no admite
+        // "null" que devolver, así que la rama imposible se cierra con un
+        // error de dominio en lugar de dejar el retorno sin asignar
         if (errorEdicion is not null || mensaje is null) {
             logger.LogWarning(
                 "Edición rechazada de {Usuario}: {Error} (mensaje {IdMensaje} en {Canal})",
                 conexion.Usuario, errorEdicion, idMensaje, conexion.Canal);
 
-            return errorEdicion;
+            return errorEdicion ?? new BusinessRuleError("No se pudo editar el mensaje");
         }
 
         // Se loguea la longitud, no el contenido (mismo criterio que SendAsync:
@@ -630,7 +683,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
 
         await Clients.Group(conexion.Canal).SendAsync(ChatHubEventos.MensajeEditado, mensaje);
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -646,8 +699,12 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     ///     parte, quitan además SU copia de esas reacciones al recibir el evento.
     /// </remarks>
     /// <param name="idMensaje">Identificador del mensaje a borrar.</param>
-    /// <returns>null si todo fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> BorrarMensajeAsync(Guid idMensaje) {
+    /// <returns>
+    ///     <c>true</c> si se borró; si no, <see cref="BusinessRuleError" /> para
+    ///     no registrado, mensaje ajeno o mensaje de sistema, y
+    ///     <see cref="NotFoundError" /> si ya no estaba en el canal.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> BorrarMensajeAsync(Guid idMensaje) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
@@ -655,18 +712,20 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Borrado rechazado: la conexión {ConnectionId} no está registrada",
                 Context.ConnectionId);
 
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
-        (bool borrado, string? errorBorrado) = await store.BorrarMensajeAsync(
+        (bool borrado, DomainError? errorBorrado) = await store.BorrarMensajeAsync(
             conexion.Canal, idMensaje, conexion.Usuario);
 
+        // Por contrato, sin borrado hay error (mismo cierre que en la edición:
+        // un Result no admite "null" que devolver)
         if (!borrado) {
             logger.LogWarning(
                 "Borrado rechazado de {Usuario}: {Error} (mensaje {IdMensaje} en {Canal})",
                 conexion.Usuario, errorBorrado, idMensaje, conexion.Canal);
 
-            return errorBorrado;
+            return errorBorrado ?? new BusinessRuleError("No se pudo borrar el mensaje");
         }
 
         logger.LogInformation(
@@ -675,7 +734,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
 
         await Clients.Group(conexion.Canal).SendAsync(ChatHubEventos.MensajeBorrado, idMensaje);
 
-        return null;
+        return true;
     }
 
     /// <summary>
@@ -711,8 +770,13 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
     /// </summary>
     /// <param name="destinatario">Nombre de quien lo recibe (en el canal del emisor).</param>
     /// <param name="texto">Texto escrito (misma validación que un mensaje normal).</param>
-    /// <returns>null si todo fue correcto; el mensaje de error si no.</returns>
-    public async Task<string?> EnviarPrivadoAsync(string? destinatario, string? texto) {
+    /// <returns>
+    ///     <c>true</c> si el privado salió; si no, <see cref="ValidationError" />
+    ///     para destinatario o texto vacíos, <see cref="BusinessRuleError" /> si
+    ///     no estás registrado, te lo envías a ti mismo o hay ráfaga, y
+    ///     <see cref="NotFoundError" /> si en tu canal no hay nadie con ese nombre.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> EnviarPrivadoAsync(string? destinatario, string? texto) {
         ConexionChat? conexion = store.GetConexion(Context.ConnectionId);
 
         if (conexion is null) {
@@ -720,30 +784,30 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Privado rechazado: la conexión {ConnectionId} no está registrada",
                 Context.ConnectionId);
 
-            return "No estás registrado en el canal, vuelve a conectarte";
+            return new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
         }
 
         destinatario = destinatario?.Trim() ?? string.Empty;
 
         if (destinatario.Length == 0) {
-            return Config.ErrorPrivadoDestinoVacio;
+            return new ValidationError(Config.ErrorPrivadoDestinoVacio);
         }
 
         // Mismo nombre solo en mayúsculas: es la misma persona (el store
         // compara igual cuando da de alta, así que las dos reglas cuadran)
         if (string.Equals(conexion.Usuario, destinatario, StringComparison.OrdinalIgnoreCase)) {
-            return Config.ErrorPrivadoAUnoMismo;
+            return new BusinessRuleError(Config.ErrorPrivadoAUnoMismo);
         }
 
         texto = texto?.Trim() ?? string.Empty;
 
-        string? error = Config.ValidarMensaje(texto);
+        string? errorValidacion = Config.ValidarMensaje(texto);
 
-        if (error is not null) {
+        if (errorValidacion is not null) {
             logger.LogWarning(
-                "Privado rechazado de {Usuario}: {Error}", conexion.Usuario, error);
+                "Privado rechazado de {Usuario}: {Error}", conexion.Usuario, errorValidacion);
 
-            return error;
+            return new ValidationError(errorValidacion);
         }
 
         // Mismo control de ráfagas que en SendAsync: los privados son
@@ -753,7 +817,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Ráfaga: {Usuario} superó el límite de privados hacia {Destinatario}",
                 conexion.Usuario, destinatario);
 
-            return Config.AvisoRafaga;
+            return new BusinessRuleError(Config.AvisoRafaga);
         }
 
         // El canal del emisor decide a quién se puede hablar: nadie de otra
@@ -765,7 +829,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
                 "Privado rechazado de {Usuario} a {Destinatario}: sin destino en {Canal}",
                 conexion.Usuario, destinatario, conexion.Canal);
 
-            return Config.ErrorPrivadoSinDestino(destinatario);
+            return new NotFoundError(Config.ErrorPrivadoSinDestino(destinatario));
         }
 
         var mensaje = new MensajePrivadoDto(
@@ -782,7 +846,7 @@ public class ChatHub(IChatStore store, IControlRafagas rafagas, IOptions<ChatCon
         await Clients.Client(connectionIdDestino).SendAsync(ChatHubEventos.PrivadoRecibido, mensaje);
         await Clients.Caller.SendAsync(ChatHubEventos.PrivadoRecibido, mensaje);
 
-        return null;
+        return true;
     }
 
     /// <summary>

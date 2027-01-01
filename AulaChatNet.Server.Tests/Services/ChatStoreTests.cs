@@ -2,6 +2,7 @@ using AulaChatNet.Server.Models;
 using AulaChatNet.Server.Services;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
 using FluentAssertions;
 using Microsoft.Extensions.Options;
@@ -35,7 +36,7 @@ public class ChatStoreTests {
     [Test]
     public void AddUsuario_NombreValido_DevuelveNullYRegistraElUsuario() {
         // Act
-        string? error = _store.AddUsuario(General, "Ana", "conn-1");
+        DomainError? error = _store.AddUsuario(General, "Ana", "conn-1");
 
         // Assert
         error.Should().BeNull();
@@ -49,19 +50,20 @@ public class ChatStoreTests {
         _store.AddUsuario(General, "Ana", "conn-1");
 
         // Act
-        string? error = _store.AddUsuario(General, "ANA", "conn-2");
+        DomainError? error = _store.AddUsuario(General, "ANA", "conn-2");
 
         // Assert
         // "Ana" y "ANA" son el mismo nombre DENTRO del canal
-        error.Should().Be(_config.ErrorUsuarioDuplicado);
+        error.Should().BeOfType<ConflictError>()
+            .Which.Message.Should().Be(_config.ErrorUsuarioDuplicado);
         _store.GetUsuarios(General).Should().ContainSingle();
     }
 
     [Test]
     public void AddUsuario_MismoNombreEnDistintosCanales_AmbosSeRegistran() {
         // Act: en #general y en #smr puede haber una "Ana" distinta
-        string? errorGeneral = _store.AddUsuario(General, "Ana", "conn-1");
-        string? errorSmr = _store.AddUsuario(Smr, "Ana", "conn-2");
+        DomainError? errorGeneral = _store.AddUsuario(General, "Ana", "conn-1");
+        DomainError? errorSmr = _store.AddUsuario(Smr, "Ana", "conn-2");
 
         // Assert
         errorGeneral.Should().BeNull();
@@ -76,16 +78,17 @@ public class ChatStoreTests {
         _store.AddUsuario(General, "Ana", "conn-1");
 
         // Act
-        string? error = _store.AddUsuario(General, "Ana", "conn-1");
+        DomainError? error = _store.AddUsuario(General, "Ana", "conn-1");
 
         // Assert
-        error.Should().Be("Esta conexión ya está registrada en el canal");
+        error.Should().BeOfType<ConflictError>()
+            .Which.Message.Should().Be("Esta conexión ya está registrada en el canal");
     }
 
     [Test]
     public void AddUsuario_DiezCarrerasConElMismoNombre_SoloUnaGana() {
         // Arrange
-        string?[] resultados = new string?[10];
+        DomainError?[] resultados = new DomainError?[10];
 
         // Act: diez conexiones intentan registrarse como "Ana" A LA VEZ
         Parallel.For(0, 10, i => resultados[i] = _store.AddUsuario(General, "Ana", $"conn-{i}"));
@@ -114,7 +117,7 @@ public class ChatStoreTests {
         _store.AddUsuario(General, "Ana", "conn-1");
 
         // Act
-        string? error = _store.CambiarCanal("conn-1", Smr);
+        DomainError? error = _store.CambiarCanal("conn-1", Smr);
 
         // Assert
         error.Should().BeNull();
@@ -130,10 +133,11 @@ public class ChatStoreTests {
         _store.AddUsuario(Smr, "Ana", "conn-2");
 
         // Act
-        string? error = _store.CambiarCanal("conn-1", Smr);
+        DomainError? error = _store.CambiarCanal("conn-1", Smr);
 
         // Assert: rechazado, se queda en #general sin tocar nada de #smr
-        error.Should().Be(_config.ErrorUsuarioDuplicado);
+        error.Should().BeOfType<ConflictError>()
+            .Which.Message.Should().Be(_config.ErrorUsuarioDuplicado);
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
         _store.GetUsuarios(General).Should().ContainSingle();
         _store.GetUsuarios(Smr).Should().ContainSingle();
@@ -145,7 +149,7 @@ public class ChatStoreTests {
         _store.AddUsuario(General, "Ana", "conn-1");
 
         // Act
-        string? error = _store.CambiarCanal("conn-1", General);
+        DomainError? error = _store.CambiarCanal("conn-1", General);
 
         // Assert
         error.Should().BeNull();
@@ -155,10 +159,11 @@ public class ChatStoreTests {
     [Test]
     public void CambiarCanal_ConexionNoRegistrada_DevuelveError() {
         // Act
-        string? error = _store.CambiarCanal("conn-fantasma", Smr);
+        DomainError? error = _store.CambiarCanal("conn-fantasma", Smr);
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        error.Should().BeOfType<BusinessRuleError>()
+            .Which.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
     }
 
     [Test]
@@ -168,7 +173,7 @@ public class ChatStoreTests {
         UsuarioConectadoDto antes = _store.GetUsuarios(General)[0];
 
         // Act
-        string? error = _store.CambiarNick("conn-1", "Ana2");
+        DomainError? error = _store.CambiarNick("conn-1", "Ana2");
 
         // Assert
         error.Should().BeNull();
@@ -186,10 +191,11 @@ public class ChatStoreTests {
         _store.AddUsuario(General, "Luis", "conn-2");
 
         // Act
-        string? error = _store.CambiarNick("conn-1", "Luis");
+        DomainError? error = _store.CambiarNick("conn-1", "Luis");
 
         // Assert: rechazado y sin tocar nada
-        error.Should().Be(_config.ErrorUsuarioDuplicado);
+        error.Should().BeOfType<ConflictError>()
+            .Which.Message.Should().Be(_config.ErrorUsuarioDuplicado);
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
         _store.GetUsuarios(General).Select(u => u.Usuario).Should().BeEquivalentTo("Ana", "Luis");
     }
@@ -202,7 +208,7 @@ public class ChatStoreTests {
         _store.RemoveUsuario("conn-2");
 
         // Act
-        string? error = _store.CambiarNick("conn-1", "Luis");
+        DomainError? error = _store.CambiarNick("conn-1", "Luis");
 
         // Assert
         error.Should().BeNull();
@@ -215,7 +221,7 @@ public class ChatStoreTests {
         _store.AddUsuario(General, "Ana", "conn-1");
 
         // Act: mayúsculas distintas, mismo nombre
-        string? error = _store.CambiarNick("conn-1", "ANA");
+        DomainError? error = _store.CambiarNick("conn-1", "ANA");
 
         // Assert
         error.Should().BeNull();
@@ -225,10 +231,11 @@ public class ChatStoreTests {
     [Test]
     public void CambiarNick_ConexionNoRegistrada_DevuelveError() {
         // Act
-        string? error = _store.CambiarNick("conn-fantasma", "Ana2");
+        DomainError? error = _store.CambiarNick("conn-fantasma", "Ana2");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        error.Should().BeOfType<BusinessRuleError>()
+            .Which.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
     }
 
     [Test]
@@ -261,7 +268,7 @@ public class ChatStoreTests {
         _store.RemoveUsuario("conn-1");
 
         // Act: otra persona puede usar el nombre tras la salida
-        string? error = _store.AddUsuario(General, "Ana", "conn-2");
+        DomainError? error = _store.AddUsuario(General, "Ana", "conn-2");
 
         // Assert
         error.Should().BeNull();
@@ -700,7 +707,7 @@ public class ChatStoreTests {
         _store.AddMensaje(General, mensaje);
 
         // Act
-        (MensajeDto? editado, string? error) = await _store.EditarMensajeAsync(
+        (MensajeDto? editado, DomainError? error) = await _store.EditarMensajeAsync(
             General, mensaje.Id, "Buenas tardes a todos", "Ana");
 
         // Assert: sin error y con el MISMO Id — los clientes buscan por Id
@@ -755,7 +762,7 @@ public class ChatStoreTests {
         _store.AddMensaje(General, mensaje);
 
         // Act
-        (MensajeDto? editado, string? error) = await _store.EditarMensajeAsync(
+        (MensajeDto? editado, DomainError? error) = await _store.EditarMensajeAsync(
             General, mensaje.Id, "Corrijo una cosa", "ANA");
 
         // Assert
@@ -770,12 +777,13 @@ public class ChatStoreTests {
         _store.AddMensaje(General, mensaje);
 
         // Act
-        (MensajeDto? editado, string? error) = await _store.EditarMensajeAsync(
+        (MensajeDto? editado, DomainError? error) = await _store.EditarMensajeAsync(
             General, mensaje.Id, "Texto ajeno", "Beto");
 
         // Assert
         editado.Should().BeNull();
-        error.Should().Be("Solo puedes modificar tus propios mensajes");
+        error.Should().BeOfType<BusinessRuleError>()
+            .Which.Message.Should().Be("Solo puedes modificar tus propios mensajes");
         _store.GetHistorial(General)[0].Texto.Should().Be("Buenas a todos");
     }
 
@@ -788,24 +796,26 @@ public class ChatStoreTests {
         _store.AddMensaje(General, sistema);
 
         // Act
-        (MensajeDto? editado, string? error) = await _store.EditarMensajeAsync(
+        (MensajeDto? editado, DomainError? error) = await _store.EditarMensajeAsync(
             General, sistema.Id, "Texto trucado", "Ana");
 
         // Assert
         editado.Should().BeNull();
-        error.Should().Be("Ese mensaje no se puede modificar");
+        error.Should().BeOfType<BusinessRuleError>()
+            .Which.Message.Should().Be("Ese mensaje no se puede modificar");
     }
 
     [Test]
     public async Task EditarMensajeAsync_MensajeInexistente_DevuelveError() {
         // Act: el Id no está en la cola del canal (ya borrado, de otra
         // sala, inventado...)
-        (MensajeDto? editado, string? error) = await _store.EditarMensajeAsync(
+        (MensajeDto? editado, DomainError? error) = await _store.EditarMensajeAsync(
             General, Guid.NewGuid(), "Texto nuevo", "Ana");
 
         // Assert
         editado.Should().BeNull();
-        error.Should().Be("Ese mensaje ya no está en el canal");
+        error.Should().BeOfType<NotFoundError>()
+            .Which.Message.Should().Be("Ese mensaje ya no está en el canal");
     }
 
     [Test]
@@ -817,7 +827,7 @@ public class ChatStoreTests {
         _store.AddMensaje(General, segundo);
 
         // Act
-        (bool borrado, string? error) = await _store.BorrarMensajeAsync(General, segundo.Id, "Ana");
+        (bool borrado, DomainError? error) = await _store.BorrarMensajeAsync(General, segundo.Id, "Ana");
 
         // Assert: fuera de la cola, y el orden del resto intacto
         borrado.Should().BeTrue();
@@ -848,12 +858,13 @@ public class ChatStoreTests {
         _store.AddMensaje(General, mensaje);
 
         // Act
-        (bool borrado, string? error) = await _store.BorrarMensajeAsync(General, mensaje.Id, "Beto");
+        (bool borrado, DomainError? error) = await _store.BorrarMensajeAsync(General, mensaje.Id, "Beto");
 
         // Assert: el borrado es definitivo, así que el rechazo tiene que
         // ser EXACTO — nada de "borrado a medias"
         borrado.Should().BeFalse();
-        error.Should().Be("Solo puedes modificar tus propios mensajes");
+        error.Should().BeOfType<BusinessRuleError>()
+            .Which.Message.Should().Be("Solo puedes modificar tus propios mensajes");
         _store.GetHistorial(General).Should().ContainSingle();
     }
 
@@ -866,21 +877,23 @@ public class ChatStoreTests {
         _store.AddMensaje(General, sistema);
 
         // Act
-        (bool borrado, string? error) = await _store.BorrarMensajeAsync(General, sistema.Id, "Ana");
+        (bool borrado, DomainError? error) = await _store.BorrarMensajeAsync(General, sistema.Id, "Ana");
 
         // Assert
         borrado.Should().BeFalse();
-        error.Should().Be("Ese mensaje no se puede modificar");
+        error.Should().BeOfType<BusinessRuleError>()
+            .Which.Message.Should().Be("Ese mensaje no se puede modificar");
     }
 
     [Test]
     public async Task BorrarMensajeAsync_MensajeInexistente_DevuelveError() {
         // Act
-        (bool borrado, string? error) = await _store.BorrarMensajeAsync(
+        (bool borrado, DomainError? error) = await _store.BorrarMensajeAsync(
             General, Guid.NewGuid(), "Ana");
 
         // Assert
         borrado.Should().BeFalse();
-        error.Should().Be("Ese mensaje ya no está en el canal");
+        error.Should().BeOfType<NotFoundError>()
+            .Which.Message.Should().Be("Ese mensaje ya no está en el canal");
     }
 }

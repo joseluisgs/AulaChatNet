@@ -148,7 +148,14 @@
 
         _cargando = true;
 
-        _alturaAntes = await JS.InvokeAsync<double>("aulachat.altura", "lista-mensajes");
+        // BL0016 (.NET 11): sin navegador no hay altura que medir; un 0
+        // descompensa el scroll pero no rompe la carga de la página
+        try {
+            _alturaAntes = await JS.InvokeAsync<double>("aulachat.altura", "lista-mensajes");
+        } catch (JSException) {
+            _alturaAntes = 0;
+        }
+
         _pendienteRecuperar = true;
         _pendienteBajar = false;
 
@@ -170,7 +177,15 @@
         if (_cargando || !_hayAnteriores || _filas.Count == 0 || _pendienteRecuperar)
             return;
 
-        var y = await JS.InvokeAsync<double>("aulachat.yPosicion", "lista-mensajes");
+        double y;
+
+        // BL0016 (.NET 11): sin navegador no hay posición que medir; se
+        // abandona este disparo y el scroll manda
+        try {
+            y = await JS.InvokeAsync<double>("aulachat.yPosicion", "lista-mensajes");
+        } catch (JSException) {
+            return;
+        }
 
         if (y > UmbralCarga)
             return;
@@ -185,7 +200,15 @@
     protected override async Task OnAfterRenderAsync(bool primero) {
         if (_pendienteRecuperar) {
             _pendienteRecuperar = false;
-            await JS.InvokeVoidAsync("aulachat.recuperarScroll", "lista-mensajes", _alturaAntes);
+
+            // BL0016 (.NET 11): recuperar la posición del lector es cosmético;
+            // sin navegador no hay posición que recuperar
+            try {
+                await JS.InvokeVoidAsync("aulachat.recuperarScroll", "lista-mensajes", _alturaAntes);
+            } catch (JSException) {
+                // Sin navegador el lector se queda donde esté
+            }
+
             return;
         }
 
@@ -193,7 +216,14 @@
             return;
 
         _pendienteBajar = false;
-        await JS.InvokeVoidAsync("aulachat.abajo", "lista-mensajes");
+
+        // BL0016 (.NET 11): bajar al final es comodidad; sin navegador no
+        // hay final que buscar
+        try {
+            await JS.InvokeVoidAsync("aulachat.abajo", "lista-mensajes");
+        } catch (JSException) {
+            // Sin navegador no hay scroll que mover
+        }
     }
 
     /// <summary>Libera las cinco suscripciones cuando el componente se destruye.</summary>

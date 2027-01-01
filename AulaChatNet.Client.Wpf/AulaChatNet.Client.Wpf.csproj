@@ -13,12 +13,12 @@
         <!--
           Windows ONLY: WPF y WebView2 son de escritorio Windows. Se fija la
           versión de PLATAFORMA (10.0.19041 = Windows 10 2004, el mínimo que
-          usan las muestras de Microsoft) y no solo net10.0-windows: la versión
+          usan las muestras de Microsoft) y no solo net11.0-windows: la versión
           actual de WebView2 renderiza en modo composición con WinRT, que exige
           el ensamblado Microsoft.Windows.SDK.NET — un TFM plano no lo incluye
           y la ventana crashea al aplicar la plantilla del navegador.
         -->
-        <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+        <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
         <UseWPF>true</UseWPF>
         <RootNamespace>AulaChatNet.Client.Wpf</RootNamespace>
         <!-- Icono del .exe (mismo maestro que la terminal: resources/icon-app.ico) -->

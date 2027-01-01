@@ -41,7 +41,7 @@ El cliente es una aplicación de consola normal (no usa `WebApplication` ni host
 | `Sesion/` | Último nick/canal del usuario | `SesionStore`, `SesionTerminal` |
 | `Configuracion/` | Sección `Terminal` del appsettings y el logger a fichero | `TerminalConfig`, `SerilogConfig` |
 
-> 📝 **Nota:** lo que NO está en este proyecto y quizá busques aquí: el **parser de comandos** (`ParserComandos`, `Comando`, `AyudaComandos`), los **DTOs** (`MensajeDto`, `ResultadoConexion`, `EstadisticasDto`…) y `MensajesError` viven en **`AulaChatNet.Shared`**, porque el cliente web los usa exactamente igual que este. Una sola implementación, dos clientes: si mañana se añade un comando, se toca `Shared` y los dos clientes lo entienden sin mover una línea.
+> 📝 **Nota:** lo que NO está en este proyecto y quizá busques aquí: el **parser de comandos** (`ParserComandos`, `Comando`, `AyudaComandos`), los **DTOs** (`MensajeDto`, `EstadisticasDto`…), el union **`Result<T, E>`** y sus errores de dominio (`DomainError`) viven en **`AulaChatNet.Shared`**, porque el cliente web los usa exactamente igual que este. Una sola implementación, dos clientes: si mañana se añade un comando, se toca `Shared` y los dos clientes lo entienden sin mover una línea.
 
 Y así encajan las piezas —cada flecha es "usa" o "pinta", y ninguna va al revés:
 
@@ -106,7 +106,7 @@ Esto es lo que ves al ejecutar el cliente — **captura real**, salida del progr
   / ___ \  | |_| | | | | (_| | | |___  | | | | | (_| | | |_
  /_/   \_\  \__,_| |_|  \__,_|  \____| |_| |_|  \__,_|  \__|
 
-Chat en tiempo real para el aula · .NET 10 + SignalR + Rx
+Chat en tiempo real para el aula · .NET 11 + SignalR + Rx
 
 ╭─────────────────────────┬───────────────────────────────────────────────────────╮
 │ Comando                 │ Qué hace                                              │
@@ -172,9 +172,9 @@ Vale la pena detenerse en tres decisiones de diseño:
 | Sesión antigua sin fecha | `👋 ... fue Ana en el canal #general (sin fecha guardada)` |
 | Sesión completa | `👋 ... fue Ana en el canal #general el 16/10/2026 10:07` |
 
-3. **La validación ocurre ANTES de tocar el servidor**, con la MISMA clase (`ChatConfig`) que usa el servidor. Lo único que solo puede decidirlo el servidor es **el nombre duplicado en ese canal**, y por eso el bucle de conexión distingue **qué** falló (`ResultadoConexion.HayServidor`):
-   - **El servidor respondió y rechazó el alta** (p. ej. dos terminales con el mismo nick) → se vuelve a preguntar **solo el nick**, sin reiniciar el programa, y se dice dónde.
-   - **El servidor ni se alcanza** (apagado, otra URL) → el nick **no tiene la culpa**: no se vuelve a preguntar nada, se conservan nick y canal y se ofrece **reintentar con Enter** (o salir si se cierra la entrada).
+3. **La validación ocurre ANTES de tocar el servidor**, con la MISMA clase (`ChatConfig`) que usa el servidor. Lo único que solo puede decidirlo el servidor es **el nombre duplicado en ese canal**, y por eso el bucle de conexión distingue **qué** falló por el TIPO de la hoja que devuelve el hub (`ConnectionError` frente al resto de `DomainError`):
+   - **El servidor respondió y rechazó el alta** (p. ej. dos terminales con el mismo nick, `ConflictError`) → se vuelve a preguntar **solo el nick**, sin reiniciar el programa, y se dice dónde.
+   - **El servidor ni se alcanza** (apagado, otra URL → `ConnectionError`) → el nick **no tiene la culpa**: no se vuelve a preguntar nada, se conservan nick y canal y se ofrece **reintentar con Enter** (o salir si se cierra la entrada).
 
    Y una regla de higiene de la interfaz: los fallos se traducen a **palabras de usuario** (`MensajesError`), nunca a tipos de excepción — "HttpRequestException" no le dice nada a quien solo quiere entrar al aula; el detalle técnico se queda fuera de la pantalla (y, en el log del fichero, gracias a Serilog).
 
@@ -455,8 +455,7 @@ Parece difícil de probar una app de consola, y no lo es: casi todo lo del termi
 | `EditorLineaTests` | Cursor de la línea de entrada: insertar en medio, borrar, mover, límites y pintado |
 | `TemaDiscordTests` | Paleta, colores derivados del nombre e iniciales |
 | `MensajesErrorTests` | Traducción de excepciones a mensajes de usuario (sin tipos en pantalla) |
-| `ResultadoConexionTests` | La regla `Exitoso` que usa el bucle del arranque para decidir si sigue dentro |
-| `ClienteChatTests` | Los dos caminos de conexión: sin servidor (fallo de red tipado) y con `ServidorDePrueba` — un hub mínimo de mentira en Kestrel con puerto aleatorio que rechaza el alta, como el servidor real |
+| `ClienteChatTests` | Los dos caminos de conexión: sin servidor (fallo de red tipado como `ConnectionError`) y con `ServidorDePrueba` — un hub mínimo de mentira en Kestrel con puerto aleatorio que rechaza el alta, como el servidor real |
 
 > 💡 **Consejo:** el truco de `ServidorDePrueba` merece atención: no vale el *TestServer* de ASP.NET (su transporte es en memoria y un cliente SignalR necesita HTTP de verdad), así que se levanta **Kestrel real en un puerto 0** (el sistema elija uno libre) con un hub de dos líneas. Es la forma barata de probar el rechazo del servidor sin arrancar AulaChatNet.Server.
 

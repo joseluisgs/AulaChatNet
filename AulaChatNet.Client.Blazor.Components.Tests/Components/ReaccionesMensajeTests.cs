@@ -1,6 +1,7 @@
 using AngleSharp.Dom;
 using AulaChatNet.Client.Blazor.Components.Shared;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
 using Bunit;
 using FluentAssertions;
@@ -147,7 +148,7 @@ public class ReaccionesMensajeTests : BunitContext {
     public void SiElServerRechaza_SeAvisaEnLaVistaDeMensajes() {
         // Arrange: el servidor rechaza (p. ej. el mensaje ya salió de la caché)
         _store.Mock.Setup(s => s.ReaccionarAsync(It.IsAny<Guid>(), It.IsAny<string>()))
-            .ReturnsAsync("Ese mensaje ya no está en el canal");
+            .ReturnsAsync(new NotFoundError("Ese mensaje ya no está en el canal"));
 
         IRenderedComponent<ReaccionesMensaje> cut = Render<ReaccionesMensaje>(p => p
             .Add(c => c.IdMensaje, Guid.NewGuid())

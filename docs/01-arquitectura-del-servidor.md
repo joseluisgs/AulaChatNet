@@ -206,7 +206,7 @@ flowchart LR
     CF -->|"No"| ST["ChatStore.AddMensaje<br/>a #general"]
     ST --> GR["Clients.Group('#general')<br/>difunde MensajeNuevo"]
     GR --> PB["El cliente recibe el evento<br/>Rx lo procesa y pinta"]
-    CF -->|"Sí"| E["Devuelve error<br/>string? con el mensaje"]
+    CF -->|"Sí"| E["Devuelve error<br/>Result con la hoja tipada"]
 
     style C fill:#4CAF50,color:#fff
     style TC fill:#FF9800,color:#fff
@@ -222,22 +222,39 @@ flowchart LR
 
 ## 1.3. Un patrón de errores, un solo formato
 
-SignalR devuelve las llamadas como `Task<T>`. En AulaChatNet, **los métodos del hub devuelven `Task<string?>`, y `null` siempre significa "todo correcto"**. Si hay un problema, devuelven el mensaje de error en español para que el cliente lo muestre.
+SignalR devuelve las llamadas como `Task<T>`. En AulaChatNet, **los métodos del hub devuelven `Task<Result<bool, DomainError>>`**: el caso de éxito es `true` y el de error, una hoja concreta de `DomainError` con su mensaje en español. `Result` es el **union type nativo de C# 15** (`public union Result<T, E>(T, E);`), así que no hay ninguna librería de por medio.
 
 ```csharp
-var error = await conexion.InvokeAsync<string?>(ChatHubMetodos.Enviar, texto);
+Result<bool, DomainError> resultado =
+    await conexion.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, texto);
 
-if (error is not null)
+if (resultado is DomainError fallo)
 {
-    // Algo fue mal: el servidor nos explica qué
-    Log.Warning(error);
+    // Algo fue mal: el servidor nos explica QUÉ falló, con su tipo
+    Log.Warning(fallo.Message);
     return;
 }
 ```
 
-El mismo patrón se repite en las validaciones de `ChatConfig` (`ValidarUsuario` y `ValidarMensaje` devuelven `string?`, con `null` = OK) y en el store (`AddUsuario`, `CambiarCanal`...). **Una sola convención en todo el sistema**: si devuelves texto, hay un problema; si devuelves `null`, sigue adelante.
+El error no es un texto suelto: es un **dato con tipo propio**. Eso es lo que permite saber qué falló sin comparar cadenas, y es justo lo que decide el flujo de cada cliente:
 
-> 💡 **Consejo:** fíjate en que `ConnectAsync`, `CambiarCanalAsync` y `CambiarNickAsync` **también** devuelven `string?`. La diferencia es semántica: `ConnectAsync` valida el nombre Y lo registra; `CambiarCanalAsync` y `CambiarNickAsync` comprueban que estés registrado antes de moverte o renombrarte. La única excepción del patrón es `ObtenerUsuariosAsync`, que **devuelve datos** (una lista de conectados, o `null` si el canal no existe): es una consulta, no una mutación.
+| Hoja de `DomainError` | Cuándo la devuelve |
+|------------------------|--------------------|
+| `ValidationError` | La forma no vale: nombre de un carácter, mensaje vacío, emoji fuera de la lista |
+| `ConflictError` | Ya hay otro con ese nombre en ese canal |
+| `NotFoundError` | El canal, el mensaje o el destinatario no existen |
+| `BusinessRuleError` | Regla de negocio: no estás registrado, cuota de ráfagas agotada, mensaje ajeno |
+| `ConnectionError` | No hubo red: el servidor ni se pudo alcanzar (la fabrica el **cliente**) |
+
+Todas heredan de `DomainError(string Message)`, así que el mensaje en español está siempre en `.Message`. La distinción que más se nota es la última: un `ConnectionError` no es culpa de nadie, así que el cliente **reintenta**; cualquier otra hoja sí tiene solución en pantalla (cambiar el nick, corregir el texto...).
+
+📌 **Ejemplo real:** imagina dos personas en Discord con el mismo apodo. Una llega y la otra ya está: el servidor no puede inventar un texto distinto para cada caso sin que el cliente tenga que adivinar de qué se trata. Con el tipo viajado, el cliente solo mira: `ConflictError` → "elige otro nombre"; `ConnectionError` → "el servidor no está, inténtalo otra vez". Un mismo mensaje, dos decisiones distintas.
+
+El mismo vocabulario se repite en el store (`AddUsuario`, `CambiarCanal`, `EditarMensajeAsync`... devuelven `DomainError?`, con `null` = todo correcto). Las validaciones de `ChatConfig` (`ValidarUsuario` y `ValidarMensaje`) siguen devolviendo `string?`: son el **paso previo** de validación local, y quien las llama —el hub o el cliente— las envuelve en la hoja que corresponde.
+
+> 💡 **Consejo:** fíjate en que `ConnectAsync`, `CambiarCanalAsync` y `CambiarNickAsync` **también** devuelven `Result<bool, DomainError>`. La diferencia es semántica: `ConnectAsync` valida el nombre Y lo registra; `CambiarCanalAsync` y `CambiarNickAsync` comprueban que estés registrado antes de moverte o renombrarte. La única excepción del patrón es `ObtenerUsuariosAsync`, que **devuelve datos** (una lista de conectados, o `null` si el canal no existe): es una consulta, no una mutación.
+
+> 📝 **Nota:** el TIPO del error viaja por la red. SignalR serializa el union con su discriminador `tipo` —por ejemplo `{"tipo":"conflict","message":"Ya hay un Ana en #general"}`—, así que el cliente recibe el error ya clasificado. De ahí que el arranque del terminal distinga un `ConnectionError` (reintenta y conserva el nick) de un `ConflictError` (hay que volver a preguntar el nombre): el texto sería el mismo, la decisión no.
 
 # 2. El ciclo de vida de una conexión
 
@@ -307,7 +324,7 @@ sequenceDiagram
 Toda entrada al chat pasa por este método: es el que **valida el nombre, elige canal si no se especifica y da de alta** la conexión en el store. La firma y las tres reglas que aplica:
 
 ```csharp
-public async Task<string?> ConnectAsync(string? usuario, string? canal = null)
+public async Task<Result<bool, DomainError>> ConnectAsync(string? usuario, string? canal = null)
 ```
 
 - Si no se pasa canal, se entra al `CanalPorDefecto` (el primero de la lista de `appsettings.json`)
@@ -321,7 +338,7 @@ El nombre llega como parámetro de `ConnectAsync` y no en `OnConnectedAsync` por
 El camino completo de un mensaje escrito a mano: comprobar que estás registrado (una conexión fantasma no escribe), validar el texto y difundirlo por el grupo de tu canal.
 
 ```csharp
-public async Task<string?> SendAsync(string? texto)
+public async Task<Result<bool, DomainError>> SendAsync(string? texto)
 ```
 
 - Comprueba que la conexión esté registrada (una conexión "fantasma" que no se ha dado de alta no puede escribir)
@@ -335,7 +352,7 @@ Un detalle de buenas prácticas: **el log registra la longitud del mensaje, no e
 Este es el método que hace que Discord "sienta vivo": moverte entre canales sin reconectar. La firma:
 
 ```csharp
-public async Task<string?> CambiarCanalAsync(string? canal)
+public async Task<Result<bool, DomainError>> CambiarCanalAsync(string? canal)
 ```
 
 Los pasos, en orden:
@@ -353,7 +370,7 @@ Si el nombre ya está ocupado en el destino, el cambio se rechaza con un error y
 Discord permite "Cambiar apodo" sin reconectar, y este método hace exactamente eso. La firma:
 
 ```csharp
-public async Task<string?> CambiarNickAsync(string? nuevoNick)
+public async Task<Result<bool, DomainError>> CambiarNickAsync(string? nuevoNick)
 ```
 
 Los pasos, en orden:
@@ -376,7 +393,7 @@ No todo en el hub es cambiar cosas: a veces el cliente solo quiere mirar. Este m
 public Task<IReadOnlyList<UsuarioConectadoDto>?> ObtenerUsuariosAsync(string? canal)
 ```
 
-Es el primer método del hub que **no muta nada ni sigue el patrón `string?`**: devuelve datos. Responde **solo al que pregunta** (`Clients.Caller` implícito, porque no hay `SendAsync` de por medio) y no difunde nada a nadie:
+Es el primer método del hub que **no muta nada ni sigue el patrón `Result<...>`**: devuelve datos. Responde **solo al que pregunta** (`Clients.Caller` implícito, porque no hay `SendAsync` de por medio) y no difunde nada a nadie:
 
 - Si el canal existe → la lista de conectados (DTOs) de ese canal
 - Si no existe → `null` (el cliente lo traduce como "no hay nadie ahí" o error)
@@ -843,7 +860,7 @@ El servidor es la pieza que sostiene todo lo demás, y sus decisiones no son cap
 | Productor/consumidor con `Channel` | `AddMensaje` encola; un `BackgroundService` escribe | El hilo que atiende usuarios nunca espera a E/S: el trabajo lento va a un hilo que no le quite tiempo a nadie |
 | Grupos de SignalR como salas | Un canal = un grupo (`Clients.Group(canal)`) | Reutiliza el transporte que ya viene en vez de inventar tu propio direccionamiento |
 | Push y pull complementarios | `EstadisticasActualizadas` (evento) y `GET /estadisticas` (endpoint) | Tiempo real para lo que cambia; REST para lo que se pregunta cuando se quiere |
-| Convención `string?` (null = OK) | Todos los métodos del hub y las validaciones de `ChatConfig` | Un solo idioma de error en todo el sistema, legible para el usuario y para el log |
+| Union type `Result<T, E>` (C# 15) | Los métodos del hub devuelven `Result<bool, DomainError>`; el store, `DomainError?`; `ChatConfig` valida con `string?` y quien llama lo envuelve | Un error es un DATO con tipo propio: el cliente decide el flujo sin comparar cadenas, y el compilador le obliga a cubrir todas las hojas |
 | Logging como configuración | Serilog entero desde `appsettings.json` | Los logs no se piden en código: se gobiernan desde fuera (niveles, rotación, destino) |
 
 ---
@@ -854,7 +871,7 @@ El servidor es la pieza que sostiene todo lo demás, y sus decisiones no son cap
 |----------|-------------|
 | Arquitectura | Hub (transporte) → Store (estado) → Shared (contrato compartido); el historial se respalda en SQLite |
 | Superficie del servidor | **Agnóstico**: solo expone `/hubs/chat` y `GET /estadisticas`; no sirve ficheros (`"/"` → `404`) y no tiene referencia a ningún cliente. Cada cliente es un proceso aparte (web en `5031`, de ahí CORS) |
-| Errores | `Task<string?>`: `null` = OK, texto = mensaje para el cliente (`ObtenerUsuariosAsync` devuelve datos) |
+| Errores | `Task<Result<bool, DomainError>>`: `true` = OK, o la hoja de `DomainError` (con su tipo y su mensaje en español). `ObtenerUsuariosAsync` devuelve datos |
 | Ciclo de vida | Conectar → alta → historial (solo al caller) → mensajes al grupo → salida |
 | Nick | `CambiarNickAsync` cambia el nombre en caliente, con aviso "X ahora se llama Y" al canal |
 | Consultas | `ObtenerUsuariosAsync` mira cualquier canal sin cambiar de él y sin avisar a nadie |

@@ -205,7 +205,7 @@ dotnet ef migrations add DescripcionDelCambio
 dotnet ef database update     # opcional: en arranque lo hace MigrateAsync()
 ```
 
-> 📝 **Nota:** el comando `dotnet ef` pertenece al SDK en su versión 10.0.12, mientras el runtime es el 10.0.13. Aparece un aviso de versión menor, pero no bloquea nada: funciona correctamente.
+> 📝 **Nota:** `dotnet ef` es una **herramienta global** (`dotnet tool install -g dotnet-ef`): vive en tu usuario, separada del SDK y del runtime, y se actualiza por su cuenta con `dotnet tool update -g dotnet-ef`. Aquí va en **11.0.1**, la misma que el runtime, así que el comando arranca sin avisos. Si algún día se queda atrás —runtime nuevo y herramientas sin tocar—, EF Core avisa antes de trabajar pero no bloquea nada: es solo un recordatorio de que las tres piezas (SDK, runtime y herramientas) se actualizan por separado.
 
 > ⚠️ **Advertencia:** si pones `MigrarAutomaticamente` a `false`, no se aplican migraciones y **no hay tablas nuevas**. Y si además `LimpiarAlArrancar` está en `true`, habrás borrado la base sin recrear el esquema: la aplicación fallará al arrancar. `Program.cs` lo detecta y lo avisa alto y claro en el log, pero es una combinación que solo tiene sentido si vas a aplicar las migraciones tú a mano.
 

@@ -1,15 +1,15 @@
 # AulaChatNet 💬
 
-[![.NET](https://img.shields.io/badge/.NET-10-blue)](https://dotnet.microsoft.com/)
-[![ASP.NET Core](https://img.shields.io/badge/ASP.NET%20Core-10-blue)](https://dotnet.microsoft.com/en-us/apps/aspnet)
-[![C#](https://img.shields.io/badge/C%23-14-blue)](https://docs.microsoft.com/en-us/dotnet/csharp/)
+[![.NET](https://img.shields.io/badge/.NET-11-blue)](https://dotnet.microsoft.com/)
+[![ASP.NET Core](https://img.shields.io/badge/ASP.NET%20Core-11-blue)](https://dotnet.microsoft.com/en-us/apps/aspnet)
+[![C#](https://img.shields.io/badge/C%23-15-blue)](https://docs.microsoft.com/en-us/dotnet/csharp/)
 [![SignalR](https://img.shields.io/badge/SignalR-Tiempo%20real-purple)](https://learn.microsoft.com/aspnet/core/signalr/introduction)
 [![Rx.NET](https://img.shields.io/badge/Rx.NET-Reactivo-orange)](https://github.com/dotnet/reactive)
 [![SQLite](https://img.shields.io/badge/SQLite-Embebido-003B57)](https://www.sqlite.org/)
-[![EF Core](https://img.shields.io/badge/EF%20Core-10-512BD4)](https://learn.microsoft.com/ef/core/)
+[![EF Core](https://img.shields.io/badge/EF%20Core-11-512BD4)](https://learn.microsoft.com/ef/core/)
 
 
-**Chat en tiempo real para el aula con .NET 10, SignalR y Rx.NET, con el historial persistido en SQLite. Clientes para terminal, web (Blazor) y escritorio (WPF), con estética de Discord.**
+**Chat en tiempo real para el aula con .NET 11, SignalR y Rx.NET, con el historial persistido en SQLite. Clientes para terminal, web (Blazor) y escritorio (WPF), con estética de Discord.**
 
 ## 📑 Tabla de Contenidos
 
@@ -82,9 +82,9 @@ AulaChatNet es un proyecto educativo de ejemplo para el módulo **Desarrollo Web
 
 ## 🚀 Tecnologías
 
-- **.NET 10 con C# 14** - Plataforma principal
+- **.NET 11 con C# 15** - Plataforma principal, con el **union type `Result<T, E>`** nativo para los errores de dominio
 - **ASP.NET Core + SignalR** - Servidor en tiempo real
-- **SQLite + EF Core 10** - Base de datos embebida en un fichero, sin servidor ni contenedor; migraciones aplicadas al arrancar
+- **SQLite + EF Core 11** - Base de datos embebida en un fichero, sin servidor ni contenedor; migraciones aplicadas al arrancar
 - **Rx.NET (System.Reactive)** - Programación reactiva en los clientes
 - **Blazor (Razor Class Library + WebAssembly)** - Cliente web: la interfaz de usuario vive en la librería compartida `AulaChatNet.Client.Blazor.Components` y el host WebAssembly la sirve en el 5031
 - **WPF + Blazor Hybrid (`BlazorWebView`)** - Cliente de escritorio: la MISMA RCL (`Client.Blazor.Components`) dentro de una ventana WPF, con el navegador WebView2 embebido (sin servidor detrás: los estáticos salen del propio .exe)
@@ -97,8 +97,8 @@ AulaChatNet es un proyecto educativo de ejemplo para el módulo **Desarrollo Web
 
 ```
 AulaChatNet/
-├── AulaChatNet.slnx                        # Solución (.slnx, formato .NET 10)
-├── global.json                             # SDK fijado (10.0.401)
+├── AulaChatNet.slnx                        # Solución (.slnx, formato .NET 11)
+├── global.json                             # SDK fijado (11.0.100)
 ├── Directory.Build.props                    # LangVersion, Nullable, warnings como errores
 ├── Directory.Packages.props                 # Central Package Management (versiones aquí)
 ├── docs/                                   # Documentación didáctica
@@ -243,7 +243,7 @@ Cada cliente apunta al servidor con su `appsettings.json` (`Terminal:UrlServidor
 
 ## 📡 Hub del chat
 
-Ruta `/hubs/chat` (`Chat:HubRuta`); los nombres viajan como constantes en `Shared` (`ChatHubMetodos` y `ChatHubEventos`). Casi todos los métodos devuelven `string?` (`null` = OK, texto = error):
+Ruta `/hubs/chat` (`Chat:HubRuta`); los nombres viajan como constantes en `Shared` (`ChatHubMetodos` y `ChatHubEventos`). Casi todos los métodos devuelven `Result<bool, DomainError>` —el union type nativo de C# 15— (`true` = OK, o la hoja de error con su tipo y su mensaje):
 
 | Método | Qué hace |
 |--------|----------|

@@ -1,5 +1,6 @@
 using AulaChatNet.Server.Models;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 
 namespace AulaChatNet.Server.Services;
 
@@ -8,10 +9,13 @@ namespace AulaChatNet.Server.Services;
 ///     historial, separados POR CANAL. Es <c>singleton</c> porque el estado es
 ///     de TODA la aplicación: todos los hubs comparten la misma instancia.
 ///     <remarks>
-///         Convención de devolución, igual que <c>ChatConfig.ValidarUsuario</c>:
-///         los métodos que registran devuelven <c>string?</c> donde null significa
-///         "todo correcto" y el texto es el mensaje de error en español para el
-///         cliente. Un solo formato de error en todo el sistema.
+///         Convención de devolución: los métodos que registran o modifican
+///         devuelven <c>DomainError?</c> donde null significa "todo correcto".
+///         El error es un DATO con tipo propio —<c>ConflictError</c> cuando el
+///         nombre ya está en uso, <c>NotFoundError</c> cuando el mensaje ya no
+///         existe—, así que el hub se lo puede devolver al cliente por la red
+///         sin traducir textos ni adivinar la causa. Un solo vocabulario de
+///         error en todo el sistema.
 ///         Los nombres de canal deben llegar en su forma canónica (la de la
 ///         configuración); es el hub quien los resuelve con
 ///         <c>ChatConfig.EncontrarCanal</c> antes de llamar al store.
@@ -25,10 +29,10 @@ public interface IChatStore {
     /// <param name="usuario">Nombre de usuario (ya validado y recortado por el hub).</param>
     /// <param name="connectionId">Identificador de la conexión SignalR.</param>
     /// <returns>
-    ///     null si el registro fue correcto; mensaje de error si el nombre ya
-    ///     está en uso en el canal o la conexión ya estaba registrada.
+    ///     null si el registro fue correcto; <see cref="ConflictError" /> si el
+    ///     nombre ya está en uso en el canal o la conexión ya estaba registrada.
     /// </returns>
-    string? AddUsuario(string canal, string usuario, string connectionId);
+    DomainError? AddUsuario(string canal, string usuario, string connectionId);
 
     /// <summary>
     ///     Mueve a un usuario de canal: le da de alta en el destino (con la
@@ -37,10 +41,11 @@ public interface IChatStore {
     /// <param name="connectionId">Identificador de la conexión SignalR.</param>
     /// <param name="canalNuevo">Canal canónico de destino.</param>
     /// <returns>
-    ///     null si el cambio fue correcto; mensaje de error si el nombre ya
-    ///     está en uso en el destino o la conexión no está registrada.
+    ///     null si el cambio fue correcto; <see cref="ConflictError" /> si el
+    ///     nombre ya está en uso en el destino, o error de registro si la
+    ///     conexión no estaba dada de alta.
     /// </returns>
-    string? CambiarCanal(string connectionId, string canalNuevo);
+    DomainError? CambiarCanal(string connectionId, string canalNuevo);
 
     /// <summary>
     ///     Cambia el nombre de un usuario registrado DENTRO de su canal actual:
@@ -49,10 +54,10 @@ public interface IChatStore {
     /// <param name="connectionId">Identificador de la conexión SignalR.</param>
     /// <param name="nuevoNick">Nuevo nombre (ya validado y recortado por el hub).</param>
     /// <returns>
-    ///     null si el cambio fue correcto (o el nombre era el mismo); mensaje de
-    ///     error si el nombre ya está en uso en su canal o la conexión no está registrada.
+    ///     null si el cambio fue correcto (o el nombre era el mismo);
+    ///     <see cref="ConflictError" /> si el nombre ya está en uso en su canal.
     /// </returns>
-    string? CambiarNick(string connectionId, string nuevoNick);
+    DomainError? CambiarNick(string connectionId, string nuevoNick);
 
     /// <summary>
     ///     Añade un mensaje al historial del canal; si se supera el límite
@@ -174,8 +179,13 @@ public interface IChatStore {
     /// <param name="texto">Nuevo texto (ya validado y recortado por el hub).</param>
     /// <param name="usuario">Quien intenta editar (se compara normalizado con el autor).</param>
     /// <param name="cancelacion">Token para cancelar la operación.</param>
-    /// <returns>El mensaje editado si todo cuadra (con Error = null); o el error en español si no.</returns>
-    Task<(MensajeDto? Mensaje, string? Error)> EditarMensajeAsync(
+    /// <returns>
+    ///     El mensaje editado si todo cuadra (con Error = null); o el
+    ///     <c>DomainError</c> correspondiente si no (<see cref="NotFoundError" />
+    ///     si ya no está, <see cref="BusinessRuleError" /> si es de sistema o de
+    ///     otra persona).
+    /// </returns>
+    Task<(MensajeDto? Mensaje, DomainError? Error)> EditarMensajeAsync(
         string canal, Guid idMensaje, string texto, string usuario, CancellationToken cancelacion = default);
 
     /// <summary>
@@ -188,7 +198,10 @@ public interface IChatStore {
     /// <param name="idMensaje">Identificador del mensaje a borrar.</param>
     /// <param name="usuario">Quien intenta borrar (se compara normalizado con el autor).</param>
     /// <param name="cancelacion">Token para cancelar la operación.</param>
-    /// <returns>(true, null) si se borró; o (false, error en español) si no.</returns>
-    Task<(bool Borrado, string? Error)> BorrarMensajeAsync(
+    /// <returns>
+    ///     (true, null) si se borró; o (false, <c>DomainError</c>) con la misma
+    ///     clasificación que <see cref="EditarMensajeAsync" /> si no.
+    /// </returns>
+    Task<(bool Borrado, DomainError? Error)> BorrarMensajeAsync(
         string canal, Guid idMensaje, string usuario, CancellationToken cancelacion = default);
 }

@@ -322,7 +322,7 @@ Los observables exponen estos flujos:
 
 Dos convenciones del contrato, heredadas del hub:
 
-- Las acciones de conexión devuelven `string?`: **`null` = OK, texto = error**. El componente no mira excepciones, mira si hay texto.
+- Las acciones de conexión devuelven `Result<bool, DomainError>`: **`true` = OK, o la hoja de error**. El componente no mira excepciones, mira el resultado —si es un `DomainError`, pinta `fallo.Message`—, y el TIPO es el que decide el flujo (un `ConnectionError` ofrece reintentar; un `ConflictError` manda a corregir el nick).
 - Los nombres de evento no se escriben "a pelo": vienen de las constantes `ChatHubEventos`/`ChatHubMetodos` de `Shared` — la misma fuente que usa el servidor.
 
 ### Por qué nadie se pasa datos: adiós a los "saltos"

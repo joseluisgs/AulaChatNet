@@ -8,7 +8,9 @@ using AulaChatNet.Shared.Comandos;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
+using AulaChatNet.Shared.Results;
 using Microsoft.Extensions.Configuration;
 using Serilog;
 using Spectre.Console;
@@ -142,20 +144,22 @@ AnsiConsole.WriteLine();
 string urlHub = $"{terminal.UrlServidor.TrimEnd('/')}{chat.HubRuta}";
 using var cliente = new ClienteChat(urlHub, chat);
 
-ResultadoConexion resultado;
+Result<bool, DomainError> resultado;
 
 do {
     resultado = await AnsiConsole.Status()
         .Spinner(Spinner.Known.Dots)
         .StartAsync($"Conectando a {urlHub}...", _ => cliente.ConectarAsync(nick, canal));
 
-    if (resultado.Exitoso) {
+    // Caso de éxito: dentro. Solo queda el error, y es su TIPO el que
+    // decide el flujo —un ConnectionError no es culpa del nick—
+    if (resultado is not DomainError fallo) {
         break;
     }
 
-    AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(resultado.Error!)}[/]");
+    AnsiConsole.MarkupLine($"[red]✗ {Markup.Escape(fallo.Message)}[/]");
 
-    if (!resultado.HayServidor) {
+    if (fallo is ConnectionError) {
         // FALLÓ LA RED: el servidor ni se alcanza. El nick y el canal NO
         // tienen la culpa, así que no se vuelve a preguntar nada — se
         // conservan y se ofrece reintentar (causa típica: arrancar el
@@ -165,7 +169,7 @@ do {
 
         // El detalle técnico NO se muestra en pantalla (convención del proyecto),
         // pero SÍ va al fichero de log: ahí está para diagnosticar
-        Log.Error("El servidor no responde en {UrlHub}: {Motivo}", urlHub, resultado.Error);
+        Log.Error("El servidor no responde en {UrlHub}: {Motivo}", urlHub, fallo.Message);
 
         AnsiConsole.MarkupLine(
             $"[grey]Se reintentará como[/] [bold]{Markup.Escape(nick)}[/] " +
@@ -188,7 +192,7 @@ do {
 
     // Es el caso típico de "dos con el mismo nick": aviso, no error de red
     Log.Warning("El servidor rechazó el alta de {Nick} en {Canal}: {Motivo}",
-        nick, canal, resultado.Error);
+        nick, canal, fallo.Message);
     nick = PedirNick(chat, null);
 
     if (nick is null) {
@@ -464,7 +468,7 @@ async Task BucleEnVivo() {
 async Task ProcesarLinea(string linea) {
     switch (ParserComandos.Parse(linea)) {
         case Comando.Enviar { Texto: var texto } when !string.IsNullOrWhiteSpace(texto):
-            error = await cliente.EnviarAsync(texto);
+            error = MensajeDe(await cliente.EnviarAsync(texto));
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -487,7 +491,7 @@ async Task ProcesarLinea(string linea) {
             break;
 
         case Comando.Canal { Nombre: var nombreCanal }:
-            error = await CambiarCanalAsync(cliente, chat, nombreCanal);
+            error = MensajeDe(await CambiarCanalAsync(cliente, chat, nombreCanal));
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -498,7 +502,7 @@ async Task ProcesarLinea(string linea) {
             break;
 
         case Comando.Nick { Nombre: var nombreNick }:
-            error = await CambiarNickAsync(cliente, chat, nombreNick);
+            error = MensajeDe(await CambiarNickAsync(cliente, chat, nombreNick));
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -516,7 +520,7 @@ async Task ProcesarLinea(string linea) {
             // El servidor responde con un eco por PRIVADO RECIBIDO, que es
             // quien pinta la fila (igual que con los mensajes del canal):
             // aquí solo importa si fue rechazado
-            error = await cliente.EnviarPrivadoAsync(destinatario, textoPrivado);
+            error = MensajeDe(await cliente.EnviarPrivadoAsync(destinatario, textoPrivado));
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -529,7 +533,7 @@ async Task ProcesarLinea(string linea) {
         case Comando.Reaccion { Emoji: var emojiReaccion }:
             // El eco vuelve por REACCION ACTUALIZADA (la fila se repinta con
             // su chip): aquí solo importa si fue rechazado
-            error = await ProcesarReaccionAsync(emojiReaccion);
+            error = MensajeDe(await ProcesarReaccionAsync(emojiReaccion));
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -542,7 +546,7 @@ async Task ProcesarLinea(string linea) {
         case Comando.Editar { Texto: var textoEdicion }:
             // El eco vuelve por MENSAJE EDITADO (la fila se repinta con el
             // texto nuevo y su marca): aquí solo importa si fue rechazado
-            error = await ProcesarEdicionAsync(textoEdicion);
+            error = MensajeDe(await ProcesarEdicionAsync(textoEdicion));
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -555,7 +559,7 @@ async Task ProcesarLinea(string linea) {
         case Comando.Borrar:
             // El eco vuelve por MENSAJE BORRADO (la fila desaparece): mismo
             // esquema que editar, con el Id como única pista
-            error = await ProcesarBorradoAsync();
+            error = MensajeDe(await ProcesarBorradoAsync());
 
             if (error is not null) {
                 PublicarLinea($"[red]✗ {Markup.Escape(error)}[/]");
@@ -569,7 +573,7 @@ async Task ProcesarLinea(string linea) {
             // Solo tiene sentido con la conexión caída: si la reconexión
             // automática aún va en marcha o ya estamos dentro, se avisa
             if (cliente.EstadoValor == EstadoConexion.Desconectado) {
-                error = await cliente.ReconectarAsync();
+                error = MensajeDe(await cliente.ReconectarAsync());
 
                 PublicarLinea(error is null
                     ? "[green]●[/] Reconectado: sesión recuperada."
@@ -626,18 +630,18 @@ async Task ProcesarLinea(string linea) {
 // valida contra la lista cerrada ANTES de tocar la red (el servidor vuelve a
 // validar, porque de la red llega lo que quiera); la reacción misma viaja
 // por el MISMO hub que todos los clientes.
-async Task<string?> ProcesarReaccionAsync(string emoji) {
+async Task<Result<bool, DomainError>> ProcesarReaccionAsync(string emoji) {
     string? canonico = EmojisReaccion.Canonico(emoji);
 
     if (canonico is null) {
-        return $"Emoji no admitido. Usa: {EmojisReaccion.ListaLegible}";
+        return new ValidationError($"Emoji no admitido. Usa: {EmojisReaccion.ListaLegible}");
     }
 
     // Solo mensajes de PERSONA: a los avisos de sistema no se les reacciona
     MensajeDto? ultimo = cliente.VistaMensajes.LastOrDefault(m => m.Tipo == TipoMensaje.Normal);
 
     if (ultimo is null) {
-        return "No hay mensajes que reaccionar en este canal.";
+        return new NotFoundError("No hay mensajes que reaccionar en este canal.");
     }
 
     return await cliente.ReaccionarAsync(ultimo.Id, canonico);
@@ -647,11 +651,11 @@ async Task<string?> ProcesarReaccionAsync(string emoji) {
 // el objetivo es TU ÚLTIMO mensaje propio del canal — el mismo criterio
 // estrechado de /reaccion. El servidor vuelve a validar la propiedad y el
 // texto: aquí solo se elige QUÉ mensaje se edita.
-async Task<string?> ProcesarEdicionAsync(string texto) {
+async Task<Result<bool, DomainError>> ProcesarEdicionAsync(string texto) {
     MensajeDto? mio = UltimoMensajePropio();
 
     if (mio is null) {
-        return "No hay ningún mensaje tuyo que editar en este canal.";
+        return new NotFoundError("No hay ningún mensaje tuyo que editar en este canal.");
     }
 
     return await cliente.EditarAsync(mio.Id, texto);
@@ -662,11 +666,11 @@ async Task<string?> ProcesarEdicionAsync(string texto) {
 // confirmación previa a propósito: el gesto ya es explícito y no se puede
 // deshacer, igual que /salir (la web sí confirma, porque allí el ratón
 // tropieza con más facilidad que el teclado).
-async Task<string?> ProcesarBorradoAsync() {
+async Task<Result<bool, DomainError>> ProcesarBorradoAsync() {
     MensajeDto? mio = UltimoMensajePropio();
 
     if (mio is null) {
-        return "No hay ningún mensaje tuyo que borrar en este canal.";
+        return new NotFoundError("No hay ningún mensaje tuyo que borrar en este canal.");
     }
 
     return await cliente.BorrarAsync(mio.Id);
@@ -1061,23 +1065,42 @@ static IRenderable CrearFilasUsuarios(string canal, IReadOnlyList<UsuarioConecta
 }
 
 // Cambia de canal validando ANTES en local (misma ChatConfig que el servidor).
-// Devuelve null si se hizo; el error, si no (quien lo pinta es ProcesarLinea).
-static async Task<string?> CambiarCanalAsync(ClienteChat cliente, ChatConfig chat, string nombreCanal) {
+// Devuelve true si se hizo; el error tipado, si no (quien lo pinta es ProcesarLinea).
+static async Task<Result<bool, DomainError>> CambiarCanalAsync(
+    ClienteChat cliente, ChatConfig chat, string nombreCanal) {
     if (!chat.EsCanalValido(nombreCanal)) {
-        return chat.ErrorCanalDesconocido(nombreCanal);
+        // Mismo tipo que el servidor para el mismo motivo: el cliente no
+        // inventa un vocabulario de error aparte
+        return new NotFoundError(chat.ErrorCanalDesconocido(nombreCanal));
     }
 
     return await cliente.CambiarCanalAsync(nombreCanal);
 }
 
 // Cambia el nick validando ANTES en local; el aviso "X ahora se llama Y"
-// lo pinta el servidor por el flujo normal de mensajes. Devuelve null si se
-// hizo; el error, si no.
-static async Task<string?> CambiarNickAsync(ClienteChat cliente, ChatConfig chat, string nombreNick) {
+// lo pinta el servidor por el flujo normal de mensajes. Devuelve true si se
+// hizo; el error tipado, si no.
+static async Task<Result<bool, DomainError>> CambiarNickAsync(
+    ClienteChat cliente, ChatConfig chat, string nombreNick) {
     string? error = chat.ValidarUsuario(nombreNick.Trim());
 
-    return error is not null ? error : await cliente.CambiarNickAsync(nombreNick.Trim());
+    if (error is not null) {
+        return new ValidationError(error);
+    }
+
+    return await cliente.CambiarNickAsync(nombreNick.Trim());
 }
+
+// El MENSAJE del resultado para mostrarlo en pantalla, o null si salió bien:
+// la vista sigue preguntando "¿hay error?" por el mismo sitio de siempre
+// (la variable error es string?), mientras que el TIPO ha viajado intacto
+// hasta aquí —él es quien decide el flujo justo antes, en la conexión.
+// Se lee con switch por tipos, sin rama default: si mañana aparece una
+// hoja nueva de DomainError, el compilador señala este switch (CS8509)
+static string? MensajeDe(Result<bool, DomainError> resultado) => resultado switch {
+    bool => null,
+    DomainError error => error.Message
+};
 
 // Pinta un mensaje recibido en el modo MODO TUBERÍA (el en vivo construye
 // las filas con VistaChat y repinta la zona entera). La fórmula vive en

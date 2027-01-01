@@ -135,18 +135,19 @@
         var resultado = await Store.ConectarAsync(nick, Config.EncontrarCanal(_canal)!);
         _conectando = false;
 
-        if (resultado.Exitoso) {
+        // Caso de éxito: dentro y con la sesión recordada si procede
+        if (resultado is not DomainError fallo) {
             if (Web.RecordarSesion)
                 await Sesion.GuardarAsync(new SesionGuardada(nick, _canal));
 
             return;
         }
 
-        // HayServidor=false → el servidor ni se pudo alcanzar: se conserva
-        // todo y solo se reintenta. HayServidor=true → el servidor respondió
+        // Un ConnectionError → el servidor ni se pudo alcanzar: se conserva
+        // todo y solo se reintenta. Cualquier otra hoja → el servidor respondió
         // y rechazó (p. ej. nombre en uso): hay que corregir el nombre.
-        _error = resultado.Error;
-        _reintentando = !resultado.HayServidor;
+        _error = fallo.Message;
+        _reintentando = fallo is ConnectionError;
     }
 
     /// <summary>Olvida la sesión recordada (equipos compartidos de aula).</summary>
