@@ -1,6 +1,8 @@
 using AulaChatNet.Client.Terminal.Servicios;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 
 namespace AulaChatNet.Client.Terminal.Tests.Servicios;
@@ -9,8 +11,8 @@ namespace AulaChatNet.Client.Terminal.Tests.Servicios;
 ///     Fase 4.4 en la terminal: los manejadores de MensajeEditado y MensajeBorrado
 ///     (la vista se reescribe SOLO desde los eventos del servidor, igual que en la
 ///     web: aquí no manda nadie localmente) y los métodos salientes EditarAsync y
-///     BorrarAsync con sus desenlaces: éxito (null), rechazo con texto del
-///     servidor y fallo de red.
+///     BorrarAsync con sus desenlaces: éxito (<c>true</c>), rechazo con la hoja
+///     tipada del servidor y fallo de red (<c>ConnectionError</c>).
 ///     <remarks>
 ///         Los eventos llegan por el transporte real (Kestrel + WebSockets en loopback),
 ///         así que tras difundir hay que esperar a que el cliente los consuma: para eso
@@ -47,7 +49,8 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange: servidor que acepta y cliente ya dentro del canal
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
 
         MensajeDto original = Mensaje("Buenas a todos");
         await servidor.DifundirMensajeNuevoAsync(original);
@@ -73,7 +76,8 @@ public class ClienteChatEditadoBorradoTests {
         // que aún no se pidió): no hay nada que sustituir, y no debe reventar
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
 
         await servidor.DifundirMensajeNuevoAsync(Mensaje("El único que hay"));
         await EsperarAsync(() => cliente.VistaMensajes.Count == 1);
@@ -93,7 +97,8 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
 
         MensajeDto mensaje = Mensaje("Esto no va a durar");
         await servidor.DifundirMensajeNuevoAsync(mensaje);
@@ -112,7 +117,8 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange: un mensaje con su chip de reacción ya asentado en la vista
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
 
         MensajeDto mensaje = Mensaje("Con su chip encima");
         await servidor.DifundirMensajeNuevoAsync(mensaje);
@@ -134,13 +140,14 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange: hub que acepta sin preparar ningún rechazo (null = todo bien)
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
 
         // Act
-        string? error = await cliente.EditarAsync(Guid.NewGuid(), "Texto corregido");
+        Result<bool, DomainError> resultado = await cliente.EditarAsync(Guid.NewGuid(), "Texto corregido");
 
         // Assert
-        error.Should().BeNull("null es el contrato de éxito del hub");
+        (resultado is DomainError).Should().BeFalse("true es el contrato de éxito del hub");
     }
 
     [Test]
@@ -148,15 +155,18 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange: el hub responderá con este texto, como el real al no ser el dueño
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
         servidor.RespuestaEdicion = "No puedes editar mensajes de otros";
 
         // Act
-        string? error = await cliente.EditarAsync(Guid.NewGuid(), "Texto corregido");
+        Result<bool, DomainError> resultado = await cliente.EditarAsync(Guid.NewGuid(), "Texto corregido");
 
         // Assert: el texto del servidor se traslada tal cual para que la
-        // terminal lo pinte en la línea de estado
-        error.Should().Be("No puedes editar mensajes de otros");
+        // terminal lo pinte en la línea de estado (el TIPO dice qué falló)
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No puedes editar mensajes de otros");
     }
 
     [Test]
@@ -164,13 +174,14 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
 
         // Act
-        string? error = await cliente.BorrarAsync(Guid.NewGuid());
+        Result<bool, DomainError> resultado = await cliente.BorrarAsync(Guid.NewGuid());
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
     }
 
     [Test]
@@ -178,14 +189,17 @@ public class ClienteChatEditadoBorradoTests {
         // Arrange
         await using ServidorDePrueba servidor = await ServidorDePrueba.CrearAceptandoAsync();
         using var cliente = new ClienteChat($"{servidor.Url}/hubs/chat", new ChatConfig { Canales = ["#general"] });
-        (await cliente.ConectarAsync("Ana", "#general")).Exitoso.Should().BeTrue();
+        ((await cliente.ConectarAsync("Ana", "#general")) is DomainError).Should()
+            .BeFalse("se esperaba éxito");
         servidor.RespuestaBorrado = "No puedes borrar mensajes de otros";
 
         // Act
-        string? error = await cliente.BorrarAsync(Guid.NewGuid());
+        Result<bool, DomainError> resultado = await cliente.BorrarAsync(Guid.NewGuid());
 
         // Assert
-        error.Should().Be("No puedes borrar mensajes de otros");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No puedes borrar mensajes de otros");
     }
 
     [Test]
@@ -194,10 +208,12 @@ public class ClienteChatEditadoBorradoTests {
         using var cliente = new ClienteChat(PuertoCaido, new ChatConfig { Canales = ["#general"] });
 
         // Act
-        string? error = await cliente.EditarAsync(Guid.NewGuid(), "Texto corregido");
+        Result<bool, DomainError> resultado = await cliente.EditarAsync(Guid.NewGuid(), "Texto corregido");
 
         // Assert: mismo traductor que EnviarAsync, para la línea de estado
-        error.Should().Contain("Sin conexión con el servidor");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConnectionError>();
+        fallo.Message.Should().Contain("Sin conexión con el servidor");
     }
 
     [Test]
@@ -206,9 +222,11 @@ public class ClienteChatEditadoBorradoTests {
         using var cliente = new ClienteChat(PuertoCaido, new ChatConfig { Canales = ["#general"] });
 
         // Act
-        string? error = await cliente.BorrarAsync(Guid.NewGuid());
+        Result<bool, DomainError> resultado = await cliente.BorrarAsync(Guid.NewGuid());
 
         // Assert
-        error.Should().Contain("Sin conexión con el servidor");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConnectionError>();
+        fallo.Message.Should().Contain("Sin conexión con el servidor");
     }
 }

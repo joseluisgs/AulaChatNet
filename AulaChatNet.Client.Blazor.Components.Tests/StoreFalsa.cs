@@ -1,6 +1,7 @@
 using System.Reactive.Subjects;
 using AulaChatNet.Client.Blazor.Components.State;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Results;
 using Moq;
 
 namespace AulaChatNet.Client.Blazor.Components.Tests;
@@ -45,12 +46,12 @@ public class StoreFalsa {
 
         // Mismo motivo que CargarAnterioresAsync: el editor inline (Enter
         // guarda) y los botones ✏️/🗑️ hacen await de estos métodos. El
-        // resultado por defecto es "sin error"; un test que quiera simular
-        // un rechazo del servidor vuelve a montar el Setup con su mensaje
+        // resultado por defecto es "sin error" (true); un test que quiera
+        // simular un rechazo del servidor vuelve a montar el Setup con su hoja
         Mock.Setup(s => s.EditarMensajeAsync(It.IsAny<Guid>(), It.IsAny<string>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(true);
         Mock.Setup(s => s.BorrarMensajeAsync(It.IsAny<Guid>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(true);
 
         // Valores actuales: leídos del SUJETO en cada llamada (lazy), así
         // que "menear" el flujo desde el test se refleja al instante

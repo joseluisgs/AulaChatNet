@@ -4,9 +4,16 @@
       Los proyectos pueden sobreescribir (p. ej. los de test fijan IsPackable=false).
     -->
     <PropertyGroup>
-        <LangVersion>14</LangVersion>
+        <LangVersion>15</LangVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <!--
+          Runtime async (.NET 11): optimización del runtime para código asincrónico.
+          La máquina de estados de cada await deja de asignar en el heap y los stack
+          traces muestran los métodos reales. Se activa por proyecto con esta línea;
+          en net11.0 no hace falta EnablePreviewFeatures. Mide antes de juzgar.
+        -->
+        <Features>$(Features);runtime-async=on</Features>
     </PropertyGroup>
 </Project>

@@ -2,6 +2,8 @@ using AulaChatNet.Server.Infrastructures;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -87,19 +89,24 @@ public class RafagasEndToEndTests {
         var mensajes = new List<MensajeDto>();
         ana.On<MensajeDto>(ChatHubEventos.MensajeNuevo, m => mensajes.Add(m));
 
-        string? errorAlEntrar = await ana.InvokeAsync<string?>(
+        Result<bool, DomainError> errorAlEntrar = await ana.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.Conectar, "Ana", "#general");
-        errorAlEntrar.Should().BeNull("el alta debe salir bien");
+        (errorAlEntrar is DomainError).Should().BeFalse("el alta debe salir bien");
 
         // Act: cuatro mensajes SIN esperar (la cuota es de 3)
-        var resultados = new List<string?>();
+        var resultados = new List<Result<bool, DomainError>>();
         for (int i = 1; i <= 4; i++) {
-            resultados.Add(await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, $"mensaje {i}"));
+            resultados.Add(await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, $"mensaje {i}"));
         }
 
-        // Assert: los tres primeros pasan y el cuarto ve el aviso por la red
-        resultados[..3].Should().OnlyContain(r => r == null);
-        resultados[3].Should().Contain("Demasiados mensajes seguidos");
+        // Assert: los tres primeros pasan (cada uno en su caso de éxito) y el
+        // cuarto ve el aviso por la red. Count con lambda es LINQ a objetos —
+        // a diferencia de OnlyContain, que es expression tree y no admite `is`
+        resultados[..3].Count(r => r is bool)
+            .Should().Be(3, "los tres primeros deben haber salido bien");
+if (resultados[3] is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Contain("Demasiados mensajes seguidos");
 
         // Y el canal se queda con los tres que SÍ cabían: el cuarto se cayó
         mensajes.Where(m => m.Tipo == TipoMensaje.Normal)
@@ -112,22 +119,25 @@ public class RafagasEndToEndTests {
         HubConnection ana = await CrearClienteAsync();
         HubConnection luis = await CrearClienteAsync();
 
-        (await ana.InvokeAsync<string?>(ChatHubMetodos.Conectar, "Ana", "#general"))
-            .Should().BeNull();
-        (await luis.InvokeAsync<string?>(ChatHubMetodos.Conectar, "Luis", "#general"))
-            .Should().BeNull();
+        (await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, "Ana", "#general")
+            is DomainError).Should().BeFalse("el alta de Ana debe salir bien");
+        (await luis.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, "Luis", "#general")
+            is DomainError).Should().BeFalse("el alta de Luis debe salir bien");
 
         // Act: Ana agota SU cuota...
-        var deAna = new List<string?>();
+        var deAna = new List<Result<bool, DomainError>>();
         for (int i = 1; i <= 4; i++) {
-            deAna.Add(await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, $"ana {i}"));
+            deAna.Add(await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, $"ana {i}"));
         }
 
         // ... y Luis escribe a su ritmo
-        string? deLuis = await luis.InvokeAsync<string?>(ChatHubMetodos.Enviar, "yo escribo lo mío");
+        Result<bool, DomainError> deLuis = await luis.InvokeAsync<Result<bool, DomainError>>(
+            ChatHubMetodos.Enviar, "yo escribo lo mío");
 
         // Assert: la cuota es de la CONEXIÓN, no del canal ni del aula
-        deAna[^1].Should().Contain("Demasiados mensajes seguidos");
-        deLuis.Should().BeNull("la cuota de Ana no puede pagarla Luis");
+        if (deAna[^1] is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Contain("Demasiados mensajes seguidos");
+        (deLuis is DomainError).Should().BeFalse("la cuota de Ana no puede pagarla Luis");
     }
 }

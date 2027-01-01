@@ -2,6 +2,8 @@ using AulaChatNet.Server.Infrastructures;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -85,10 +87,10 @@ public class PrivadosEndToEndTests {
         _clientes.Add(cliente);
         await cliente.StartAsync();
 
-        string? error = await cliente.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await cliente.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, usuario, canal);
 
         // Si el alta falla, el resto del test no significa nada: mejor parar aquí
-        error.Should().BeNull("el alta de {0} debe salir bien", usuario);
+        (resultado is DomainError).Should().BeFalse("el alta de {0} debe salir bien", usuario);
 
         return cliente;
     }
@@ -118,11 +120,11 @@ public class PrivadosEndToEndTests {
         Task<MensajePrivadoDto> llegaAAna = PrimerPrivadoQueLlegue(ana);
 
         // Act: el privado viaja por la red de verdad
-        string? error = await ana.InvokeAsync<string?>(
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.EnviarPrivado, "Luis", "Confidencia real");
 
         // Assert: los dos implicados lo reciben, con el mismo texto
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         MensajePrivadoDto paraLuis = await llegaALuis;
         MensajePrivadoDto ecoDeAna = await llegaAAna;
@@ -150,11 +152,13 @@ public class PrivadosEndToEndTests {
         Task<MensajePrivadoDto> llegaALuis = PrimerPrivadoQueLlegue(luis);
 
         // Act
-        string? error = await ana.InvokeAsync<string?>(
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.EnviarPrivado, "Maria", "¿Estás ahí?");
 
         // Assert: el error se devuelve por el MISMO camino de la llamada
-        error.Should().Contain("Maria");
+if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Contain("Maria");
         await Task.Delay(300);
         llegaALuis.IsCompleted.Should().BeFalse("nadie debe recibir nada si falla");
     }
@@ -164,7 +168,7 @@ public class PrivadosEndToEndTests {
         // Arrange
         HubConnection ana = await ConectarAsync("Ana", "#general");
         HubConnection luis = await ConectarAsync("Luis", "#general");
-        await ana.InvokeAsync<string?>(ChatHubMetodos.EnviarPrivado, "Luis", "Esto es una confidencia");
+        await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.EnviarPrivado, "Luis", "Esto es una confidencia");
 
         // Act: alguien entra DESPUÉS y recibe el historial del canal
         HubConnection roberto = new HubConnectionBuilder()
@@ -179,7 +183,7 @@ public class PrivadosEndToEndTests {
             ChatHubEventos.HistorialRecibido, historial => historialRecibido.TrySetResult(historial));
 
         await roberto.StartAsync();
-        await roberto.InvokeAsync<string?>(ChatHubMetodos.Conectar, "Roberto", "#general");
+        await roberto.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, "Roberto", "#general");
 
         IReadOnlyList<MensajeDto> historial = await historialRecibido.Task.WaitAsync(Espera);
 

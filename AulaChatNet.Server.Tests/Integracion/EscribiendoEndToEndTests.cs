@@ -1,6 +1,8 @@
 using AulaChatNet.Server.Infrastructures;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -84,10 +86,10 @@ public class EscribiendoEndToEndTests {
         _clientes.Add(cliente);
         await cliente.StartAsync();
 
-        string? error = await cliente.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await cliente.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, usuario, canal);
 
         // Si el alta falla, el resto del test no significa nada: mejor parar aquí
-        error.Should().BeNull("el alta de {0} debe salir bien", usuario);
+        (resultado is DomainError).Should().BeFalse("el alta de {0} debe salir bien", usuario);
 
         return cliente;
     }
@@ -117,10 +119,10 @@ public class EscribiendoEndToEndTests {
         Task<string> llegaAMarta = PrimerEscribiendoQueLlegue(marta);
 
         // Act: la señal viaja por la red de verdad (sin texto: solo el nombre)
-        string? error = await ana.InvokeAsync<string?>(ChatHubMetodos.Escribiendo);
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Escribiendo);
 
         // Assert: Luis, de su misma sala, se entera
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         string senal = await llegaALuis;
         senal.Should().Be("Ana");
 

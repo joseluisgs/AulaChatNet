@@ -3,6 +3,8 @@ using AulaChatNet.Server.Persistencia;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -110,9 +112,9 @@ public class EditarBorrarEndToEndTests {
 
     /// <summary>Registra a un cliente en un canal y falla el test si el alta sale mal.</summary>
     private static async Task RegistrarAsync(HubConnection cliente, string usuario, string canal) {
-        string? error = await cliente.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await cliente.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, usuario, canal);
 
-        error.Should().BeNull("el alta de {0} debe salir bien", usuario);
+        (resultado is DomainError).Should().BeFalse("el alta de {0} debe salir bien", usuario);
     }
 
     /// <summary>
@@ -134,8 +136,8 @@ public class EditarBorrarEndToEndTests {
                 }
             });
 
-        string? error = await emisor.InvokeAsync<string?>(ChatHubMetodos.Enviar, texto);
-        error.Should().BeNull("el mensaje debe salir bien");
+        Result<bool, DomainError> resultado = await emisor.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, texto);
+        (resultado is DomainError).Should().BeFalse("el mensaje debe salir bien");
 
         return await recibido.Task.WaitAsync(Espera);
     }
@@ -163,13 +165,13 @@ public class EditarBorrarEndToEndTests {
         carol.On<MensajeDto>(ChatHubEventos.MensajeEditado, _ => leLlegoACarol = true);
 
         // Act
-        string? error = await ana.InvokeAsync<string?>(
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.Editar, mensaje.Id, "Buenas tardes a todos");
         MensajeDto editado = await editadoParaBeto.Task.WaitAsync(Espera);
 
         // Assert 1: el mismo Id (los clientes sustituyen su fila en su
         // sitio), el texto nuevo y la marca de editado
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         editado.Id.Should().Be(mensaje.Id);
         editado.Texto.Should().Be("Buenas tardes a todos");
         editado.Editado.Should().BeTrue();
@@ -214,12 +216,12 @@ public class EditarBorrarEndToEndTests {
         beto.On<Guid>(ChatHubEventos.MensajeBorrado, id => borradoParaBeto.TrySetResult(id));
 
         // Act
-        string? error = await ana.InvokeAsync<string?>(ChatHubMetodos.Borrar, mensaje.Id);
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Borrar, mensaje.Id);
         Guid idBorrado = await borradoParaBeto.Task.WaitAsync(Espera);
 
         // Assert 1: el eco lleva SOLO el Id — con eso basta para que cada
         // cliente quite la fila si la tiene
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         idBorrado.Should().Be(mensaje.Id);
 
         // Assert 2: la fila ya no está en SQLite; la invocación no vuelve
@@ -249,11 +251,13 @@ public class EditarBorrarEndToEndTests {
         }
 
         // Act
-        string? error = await beto.InvokeAsync<string?>(
+        Result<bool, DomainError> resultado = await beto.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.Editar, mensaje.Id, "Texto ajeno");
 
-        // Assert: el error vuelve en español y el texto NO cambia
-        error.Should().Be("Solo puedes modificar tus propios mensajes");
+        // Assert: el error vuelve en español con SU TIPO y el texto NO cambia
+if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("Solo puedes modificar tus propios mensajes");
         (await repo.GetUltimosAsync("#general", 10)).Single().Texto.Should().Be("Buenas a todos");
     }
 
@@ -277,13 +281,13 @@ public class EditarBorrarEndToEndTests {
             TaskCreationOptions.RunContinuationsAsynchronously);
         ana.On<MensajeDto>(ChatHubEventos.MensajeEditado, m => editadoParaAna.TrySetResult(m));
 
-        string? error = await ana.InvokeAsync<string?>(
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.Editar, mensaje.Id, "Hola @Beto, te repito la pregunta");
         await editadoParaAna.Task.WaitAsync(Espera);
 
         // Assert: UNA sola mención (la del envío original): la edición
         // cambia el texto de la fila, pero no vuelve a pitar a nadie
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         mencionesDeBeto.Should().Be(1, "editar no es enviar de nuevo");
     }
 }

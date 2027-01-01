@@ -56,7 +56,7 @@ sequenceDiagram
     Note over L,R: cada marca caduca a los<br/>5 segundos sin renovación
 ```
 
-> 📝 **Nota:** `EscribiendoAsync` devuelve `string?` como casi todos los métodos del hub... pero aquí el cliente descarta la respuesta: es un aviso ornamental, no una operación con resultado que notificar.
+> 📝 **Nota:** `EscribiendoAsync` devuelve `Result<bool, DomainError>` como casi todos los métodos del hub... pero aquí el cliente descarta la respuesta: es un aviso ornamental, no una operación con resultado que notificar.
 
 📌 **Ejemplo real:** en Discord el indicador no sale en la lista de conectados sino pegado a la caja de texto, con la frase "Ana está escribiendo..." y tres puntos. En WhatsApp desaparece a los pocos segundos de que la otra persona deja de teclear. El truco de ambos, que este proyecto reproduce, es que **nunca se entera nadie de qué se está escribiendo**: solo de que alguien lo está haciendo.
 

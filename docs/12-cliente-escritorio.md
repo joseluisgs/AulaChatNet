@@ -75,10 +75,10 @@ Junto al SDK van dos propiedades que **no son cosméticas**:
 ```xml
 <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <!-- Versión de PLATAFORMA, no solo net10.0-windows: WebView2 renderiza
+    <!-- Versión de PLATAFORMA, no solo net11.0-windows: WebView2 renderiza
          en modo composición con WinRT y necesita los ensamblados de la
          versión de Windows (un TFM plano no los trae y la ventana crashea) -->
-    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <TargetFramework>net11.0-windows10.0.19041.0</TargetFramework>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>resources\icon-app.ico</ApplicationIcon>
 </PropertyGroup>

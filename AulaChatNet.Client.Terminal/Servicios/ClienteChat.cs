@@ -2,7 +2,9 @@ using System.Reactive.Subjects;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
+using AulaChatNet.Shared.Results;
 using Microsoft.AspNetCore.SignalR.Client;
 
 namespace AulaChatNet.Client.Terminal.Servicios;
@@ -38,8 +40,13 @@ namespace AulaChatNet.Client.Terminal.Servicios;
 ///     </remarks>
 /// </summary>
 public class ClienteChat : IDisposable {
-    /// <summary>Error devuelto al invocar el hub con la conexión caída.</summary>
-    private const string ErrorSinConexion = "Sin conexión con el servidor";
+    /// <summary>
+    ///     Error devuelto al invocar el hub con la conexión caída. Es un
+    ///     <c>ConnectionError</c> —la misma hoja que fabrica el traductor de
+    ///     excepciones— para que el llamador lo trate igual que cualquier otro
+    ///     fallo de red, sin mirar textos.
+    /// </summary>
+    private static readonly ConnectionError ErrorSinConexion = new("Sin conexión con el servidor");
 
     private readonly BehaviorSubject<string?> _canalActual = new(null);
     private readonly HubConnection _conexion;
@@ -317,12 +324,14 @@ public class ClienteChat : IDisposable {
     /// <param name="usuario">Nombre (ya validado localmente por el llamador).</param>
     /// <param name="canal">Canal (ya validado localmente por el llamador).</param>
     /// <returns>
-    ///     <see cref="ResultadoConexion" />: sin error si todo fue bien; con el error
-    ///     traducido para el usuario y la distinción de si el servidor respondió
-    ///     (rechazo) o ni se pudo alcanzar (fallo de red) — de ahí depende que se
-    ///     repregunte el nick o no.
+    ///     <c>true</c> si todo fue bien; si no, el error tipado —
+    ///     <see cref="ConnectionError" /> si ni se pudo alcanzar el servidor y
+    ///     la hoja que mandó el servidor si respondió y rechazó el alta (p. ej.
+    ///     <see cref="ConflictError" /> con el nick en uso). De ese TIPO depende
+    ///     que se repregunte el nick o no: la culpa de un
+    ///     <see cref="ConnectionError" /> no la tiene el nombre.
     /// </returns>
-    public async Task<ResultadoConexion> ConectarAsync(string usuario, string canal) {
+    public async Task<Result<bool, DomainError>> ConectarAsync(string usuario, string canal) {
         try {
             // Aquí se "despierta" el flag de cierre intencionado: el Closed
             // tardío de un intento anterior (rechazo o salida) ya no debe
@@ -335,14 +344,14 @@ public class ClienteChat : IDisposable {
             // mensaje se traduce a palabras de usuario (nunca "HttpRequestException")
             _estado.OnNext(EstadoConexion.Desconectado);
 
-            return new ResultadoConexion(
-                $"No se pudo conectar con el servidor: {MensajesError.DescripcionDe(ex)}",
-                false);
+            return new ConnectionError(
+                $"No se pudo conectar con el servidor: {MensajesError.DescripcionDe(ex)}");
         }
 
-        string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await _conexion.InvokeAsync<Result<bool, DomainError>>(
+            ChatHubMetodos.Conectar, usuario, canal);
 
-        if (error is not null) {
+        if (resultado is DomainError error) {
             // El servidor respondió y rechazó el alta (p. ej. nombre en uso):
             // cerramos para que el llamador pueda preguntar de nuevo sin
             // estados colgados. El cierre es NUESTRO, así que Closed no
@@ -353,7 +362,7 @@ public class ClienteChat : IDisposable {
             _cierreIntencionado = true;
             await _conexion.StopAsync();
 
-            return new ResultadoConexion(error, true);
+            return error;
         }
 
         // Identidad de cara a la reconexión: con estos dos valores basta
@@ -362,29 +371,34 @@ public class ClienteChat : IDisposable {
         _canalActual.OnNext(_config.EncontrarCanal(canal));
         _estado.OnNext(EstadoConexion.Conectado);
 
-        return new ResultadoConexion(null, true);
+        return true;
     }
 
     /// <summary>
     ///     Difunde un mensaje al canal actual.
     /// </summary>
     /// <param name="texto">Texto ya recortado.</param>
-    /// <returns>null si todo fue correcto; el error del servidor si no.</returns>
-    public async Task<string?> EnviarAsync(string texto) {
+    /// <returns>
+    ///     <c>true</c> si salió; la hoja de error del servidor
+    ///     (<see cref="ValidationError" />, <see cref="BusinessRuleError" />...) o
+    ///     un <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> EnviarAsync(string texto) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.Enviar, texto);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, texto);
 
             // El mensaje salió: se corta la señal de escritura de la ventana
             // en curso (si no, llegaría un instante después y repondría al
             // autor en la lista de "escribiendo" con el mensaje ya en pantalla)
-            if (error is null) {
+            if (resultado is bool) {
                 _senalEscritura.Envio();
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             // Conexión caída: InvokeAsync LANZA en vez de devolver el error
-            // del servidor, así que lo convertimos al mismo patrón string?
+            // del servidor, así que lo convertimos al mismo patrón Result
             return ErrorSinConexion;
         }
     }
@@ -411,7 +425,7 @@ public class ClienteChat : IDisposable {
         }
 
         try {
-            await _conexion.InvokeAsync<string?>(ChatHubMetodos.Escribiendo);
+            await _conexion.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Escribiendo);
         } catch (Exception) {
             // La conexión se cayó justo entre la comprobación y la llamada
         }
@@ -425,18 +439,22 @@ public class ClienteChat : IDisposable {
     /// </summary>
     /// <param name="destinatario">Nombre de quien lo recibe (validado por el llamador).</param>
     /// <param name="texto">Texto ya recortado.</param>
-    /// <returns>null si todo fue correcto; el error del servidor o de conexión si no.</returns>
-    public async Task<string?> EnviarPrivadoAsync(string destinatario, string texto) {
+    /// <returns>
+    ///     <c>true</c> si salió; la hoja de error del servidor (destinatario
+    ///     inexistente, cuota, texto inválido...) o un
+    ///     <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> EnviarPrivadoAsync(string destinatario, string texto) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(
+            Result<bool, DomainError> resultado = await _conexion.InvokeAsync<Result<bool, DomainError>>(
                 ChatHubMetodos.EnviarPrivado, destinatario, texto);
 
             // Mismo corte de señal que un mensaje normal: el privado salió
-            if (error is null) {
+            if (resultado is bool) {
                 _senalEscritura.Envio();
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             // Mismo traductor que EnviarAsync: sin conexión, error en español
             return ErrorSinConexion;
@@ -450,10 +468,14 @@ public class ClienteChat : IDisposable {
     /// </summary>
     /// <param name="idMensaje">Mensaje a reaccionar.</param>
     /// <param name="emoji">Emoji YA validado contra la lista cerrada por el llamador (el servidor vuelve a validar).</param>
-    /// <returns>null si todo fue correcto; el error del servidor o de conexión si no.</returns>
-    public async Task<string?> ReaccionarAsync(Guid idMensaje, string emoji) {
+    /// <returns>
+    ///     <c>true</c> si el alterna salió; la hoja de error correspondiente o
+    ///     un <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> ReaccionarAsync(Guid idMensaje, string emoji) {
         try {
-            return await _conexion.InvokeAsync<string?>(ChatHubMetodos.Reaccionar, idMensaje, emoji);
+            return await _conexion.InvokeAsync<Result<bool, DomainError>>(
+                ChatHubMetodos.Reaccionar, idMensaje, emoji);
         } catch (Exception) {
             // Mismo traductor que EnviarAsync: sin conexión, error en español
             return ErrorSinConexion;
@@ -468,10 +490,14 @@ public class ClienteChat : IDisposable {
     /// </summary>
     /// <param name="idMensaje">Mensaje a editar (el de tu último mensaje propio del canal).</param>
     /// <param name="texto">Nuevo texto ya recortado.</param>
-    /// <returns>null si todo fue correcto; el error del servidor o de conexión si no.</returns>
-    public async Task<string?> EditarAsync(Guid idMensaje, string texto) {
+    /// <returns>
+    ///     <c>true</c> si la edición salió; la hoja de error correspondiente o
+    ///     un <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> EditarAsync(Guid idMensaje, string texto) {
         try {
-            return await _conexion.InvokeAsync<string?>(ChatHubMetodos.Editar, idMensaje, texto);
+            return await _conexion.InvokeAsync<Result<bool, DomainError>>(
+                ChatHubMetodos.Editar, idMensaje, texto);
         } catch (Exception) {
             // Mismo traductor que EnviarAsync: sin conexión, error en español
             return ErrorSinConexion;
@@ -484,10 +510,13 @@ public class ClienteChat : IDisposable {
     ///     quita la fila si la tiene, y el borrado es definitivo.
     /// </summary>
     /// <param name="idMensaje">Mensaje a borrar (el de tu último mensaje propio del canal).</param>
-    /// <returns>null si todo fue correcto; el error del servidor o de conexión si no.</returns>
-    public async Task<string?> BorrarAsync(Guid idMensaje) {
+    /// <returns>
+    ///     <c>true</c> si se borró; la hoja de error correspondiente o un
+    ///     <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> BorrarAsync(Guid idMensaje) {
         try {
-            return await _conexion.InvokeAsync<string?>(ChatHubMetodos.Borrar, idMensaje);
+            return await _conexion.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Borrar, idMensaje);
         } catch (Exception) {
             // Mismo traductor que EnviarAsync: sin conexión, error en español
             return ErrorSinConexion;
@@ -499,16 +528,20 @@ public class ClienteChat : IDisposable {
     ///     por el evento HistorialRecibido y reemplazará la vista.
     /// </summary>
     /// <param name="canal">Canal de destino (se valida localmente antes).</param>
-    /// <returns>null si el cambio fue correcto; el error del servidor si no.</returns>
-    public async Task<string?> CambiarCanalAsync(string canal) {
+    /// <returns>
+    ///     <c>true</c> si el cambio fue correcto; la hoja de error del servidor
+    ///     o un <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> CambiarCanalAsync(string canal) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.CambiarCanal, canal);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.CambiarCanal, canal);
 
-            if (error is null) {
+            if (resultado is bool) {
                 _canalActual.OnNext(_config.EncontrarCanal(canal));
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             return ErrorSinConexion;
         }
@@ -518,16 +551,21 @@ public class ClienteChat : IDisposable {
     ///     Cambia el nombre en caliente dentro del canal actual.
     /// </summary>
     /// <param name="nuevoNick">Nuevo nombre (ya validado localmente).</param>
-    /// <returns>null si el cambio fue correcto; el error del servidor si no.</returns>
-    public async Task<string?> CambiarNickAsync(string nuevoNick) {
+    /// <returns>
+    ///     <c>true</c> si el cambio fue correcto; la hoja de error del servidor
+    ///     (nick en uso, nombre inválido...) o un <see cref="ConnectionError" />
+    ///     si la conexión estaba caída.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> CambiarNickAsync(string nuevoNick) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.CambiarNick, nuevoNick);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.CambiarNick, nuevoNick);
 
-            if (error is null) {
+            if (resultado is bool) {
                 _usuarioActual = nuevoNick; // la reconexión usará el nick nuevo
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             return ErrorSinConexion;
         }
@@ -568,14 +606,15 @@ public class ClienteChat : IDisposable {
         }
 
         try {
-            string? error = await _conexion.InvokeAsync<string?>(
+            Result<bool, DomainError> resultado = await _conexion.InvokeAsync<Result<bool, DomainError>>(
                 ChatHubMetodos.Conectar, _usuarioActual, _canalActual.Value);
 
             // El servidor re-registra y RE-ENVÍA historial, lista y
             // estadísticas; este aviso solo confirma el alta local
-            AvisoLocal(error is null
-                ? $"Reconectado: vuelto a entrar en {_canalActual.Value} como {_usuarioActual}."
-                : $"No pude volver a registrar la sesión: {error}");
+            AvisoLocal(resultado switch {
+                bool => $"Reconectado: vuelto a entrar en {_canalActual.Value} como {_usuarioActual}.",
+                DomainError error => $"No pude volver a registrar la sesión: {error.Message}"
+            });
         } catch (Exception) {
             // Se cayó otra vez mientras re-registrábamos: el bucle de la
             // conexión ya se encarga de reconectar (Reconnecting/Reconnected)
@@ -587,10 +626,15 @@ public class ClienteChat : IDisposable {
     ///     vuelve a arrancar el transporte y a dar de alta al usuario con el
     ///     nick y el canal de la sesión actual, sin reiniciar el programa.
     /// </summary>
-    /// <returns>null si se volvió a entrar; el error, si no.</returns>
-    public async Task<string?> ReconectarAsync() {
+    /// <returns>
+    ///     <c>true</c> si se volvió a entrar; si no, la hoja que explica el
+    ///     motivo —<see cref="BusinessRuleError" /> si no hay sesión previa,
+    ///     el error del servidor si rechazó el alta o un
+    ///     <see cref="ConnectionError" /> si no hubo red.
+    /// </returns>
+    public async Task<Result<bool, DomainError>> ReconectarAsync() {
         if (_usuarioActual is null || _canalActual.Value is null) {
-            return "No hay ninguna sesión previa para reconectar";
+            return new BusinessRuleError("No hay ninguna sesión previa para reconectar");
         }
 
         try {
@@ -598,22 +642,22 @@ public class ClienteChat : IDisposable {
             _estado.OnNext(EstadoConexion.Conectando);
             await _conexion.StartAsync();
 
-            string? error = await _conexion.InvokeAsync<string?>(
+            Result<bool, DomainError> resultado = await _conexion.InvokeAsync<Result<bool, DomainError>>(
                 ChatHubMetodos.Conectar, _usuarioActual, _canalActual.Value);
 
-            if (error is not null) {
+            if (resultado is DomainError error) {
                 _estado.OnNext(EstadoConexion.Desconectado);
                 return error;
             }
 
             _estado.OnNext(EstadoConexion.Conectado);
-            return null;
+            return true;
         } catch (Exception ex) {
             _estado.OnNext(EstadoConexion.Desconectado);
 
             // Mismo traductor: en pantalla, palabras de usuario — jamás el
             // tipo de la excepción
-            return $"No se pudo reconectar: {MensajesError.DescripcionDe(ex)}";
+            return new ConnectionError($"No se pudo reconectar: {MensajesError.DescripcionDe(ex)}");
         }
     }
 

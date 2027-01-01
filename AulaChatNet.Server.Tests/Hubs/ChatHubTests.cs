@@ -5,6 +5,8 @@ using AulaChatNet.Server.Services;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Logging;
@@ -229,10 +231,10 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-1");
 
         // Act
-        string? error = await hub.ConnectAsync("Ana");
+        Result<bool, DomainError> resultado = await hub.ConnectAsync("Ana");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
     }
 
@@ -242,10 +244,10 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-1");
 
         // Act
-        string? error = await hub.ConnectAsync("Ana", "smr"); // sin almohadilla
+        Result<bool, DomainError> resultado = await hub.ConnectAsync("Ana", "smr"); // sin almohadilla
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(Smr, "Ana"));
     }
 
@@ -255,10 +257,12 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-1");
 
         // Act
-        string? error = await hub.ConnectAsync("Ana", "#facil");
+        Result<bool, DomainError> resultado = await hub.ConnectAsync("Ana", "#facil");
 
         // Assert
-        error.Should().Contain("#facil").And.Contain("#smr");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Contain("#facil").And.Contain("#smr");
         _store.GetUsuarios(General).Should().BeEmpty();
     }
 
@@ -316,10 +320,12 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-1");
 
         // Act
-        string? error = await hub.ConnectAsync("A");
+        Result<bool, DomainError> resultado = await hub.ConnectAsync("A");
 
         // Assert
-        error.Should().Be(_config.ErrorUsuarioLongitud);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorUsuarioLongitud);
         _store.GetUsuarios(General).Should().BeEmpty();
     }
 
@@ -329,25 +335,29 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-1");
 
         // Act: un cliente roto podría invocar el método sin argumentos
-        string? error = await hub.ConnectAsync(null);
+        Result<bool, DomainError> resultado = await hub.ConnectAsync(null);
 
         // Assert
-        error.Should().Be(_config.ErrorUsuarioVacio);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorUsuarioVacio);
     }
 
     [Test]
     public async Task ConnectAsync_NombreEnUsoEnEseCanal_DevuelveErrorDuplicado() {
         // Arrange
         (ChatHub primero, _, _) = CrearHub("conn-1");
-        (await primero.ConnectAsync("Ana")).Should().BeNull();
+        ((await primero.ConnectAsync("Ana")) is DomainError).Should().BeFalse("se esperaba éxito");
 
         (ChatHub segundo, _, _) = CrearHub("conn-2");
 
         // Act: mismo nombre respetando mayúsculas
-        string? error = await segundo.ConnectAsync("ANA");
+        Result<bool, DomainError> resultado = await segundo.ConnectAsync("ANA");
 
         // Assert
-        error.Should().Be(_config.ErrorUsuarioDuplicado);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConflictError>();
+        fallo.Message.Should().Be(_config.ErrorUsuarioDuplicado);
         _store.GetUsuarios(General).Should().ContainSingle();
     }
 
@@ -355,15 +365,15 @@ public class ChatHubTests {
     public async Task ConnectAsync_MismoNombreEnOtroCanal_SePermite() {
         // Arrange: una "Ana" en #general
         (ChatHub primero, _, _) = CrearHub("conn-1");
-        (await primero.ConnectAsync("Ana")).Should().BeNull();
+        ((await primero.ConnectAsync("Ana")) is DomainError).Should().BeFalse("se esperaba éxito");
 
         (ChatHub segundo, _, _) = CrearHub("conn-2");
 
         // Act: otra "Ana" entra en #smr
-        string? error = await segundo.ConnectAsync("Ana", "#smr");
+        Result<bool, DomainError> resultado = await segundo.ConnectAsync("Ana", "#smr");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         _store.GetUsuarios(General).Should().ContainSingle();
         _store.GetUsuarios(Smr).Should().ContainSingle();
     }
@@ -372,13 +382,15 @@ public class ChatHubTests {
     public async Task ConnectAsync_MismaConexionDosVeces_DevuelveErrorDeConexion() {
         // Arrange
         (ChatHub hub, _, _) = CrearHub("conn-1");
-        (await hub.ConnectAsync("Ana")).Should().BeNull();
+        ((await hub.ConnectAsync("Ana")) is DomainError).Should().BeFalse("se esperaba éxito");
 
         // Act
-        string? error = await hub.ConnectAsync("Luis");
+        Result<bool, DomainError> resultado = await hub.ConnectAsync("Luis");
 
         // Assert
-        error.Should().Be("Esta conexión ya está registrada en el canal");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConflictError>();
+        fallo.Message.Should().Be("Esta conexión ya está registrada en el canal");
     }
 
     [Test]
@@ -432,10 +444,10 @@ public class ChatHubTests {
         EstaEnGrupo("conn-1", General).Should().BeTrue();
 
         // Act
-        string? error = await hub.CambiarCanalAsync(Smr);
+        Result<bool, DomainError> resultado = await hub.CambiarCanalAsync(Smr);
 
         // Assert: si no saliera del grupo viejo seguiría viendo #general
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         EstaEnGrupo("conn-1", General).Should().BeFalse();
         EstaEnGrupo("conn-1", Smr).Should().BeTrue();
     }
@@ -447,10 +459,10 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act: mismo canal → null sin emitir nada (el cliente solo repinta)
-        string? error = await hub.CambiarCanalAsync(General);
+        Result<bool, DomainError> resultado = await hub.CambiarCanalAsync(General);
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         EstaEnGrupo("conn-1", General).Should().BeTrue();
     }
 
@@ -462,7 +474,7 @@ public class ChatHubTests {
         _aTodos.Clear();
 
         // Act
-        (await hub.CambiarCanalAsync(Smr)).Should().BeNull();
+        ((await hub.CambiarCanalAsync(Smr)) is DomainError).Should().BeFalse("se esperaba éxito");
 
         // Assert: #general queda fuera del reparto y #smr pasa a 1
         Envio[] eventos = _aTodos
@@ -483,10 +495,10 @@ public class ChatHubTests {
         ObtenerLista(porCanal, Smr).Clear();
 
         // Act
-        string? error = await hub.CambiarCanalAsync("#smr");
+        Result<bool, DomainError> resultado = await hub.CambiarCanalAsync("#smr");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         Envio[] salida = ObtenerLista(porCanal, General)
             .Where(e => e.Metodo == ChatHubEventos.MensajeNuevo).ToArray();
@@ -524,16 +536,18 @@ public class ChatHubTests {
     public async Task CambiarCanal_NombreOcupadoEnElDestino_DevuelveErrorYNoSeMueve() {
         // Arrange: otra "Ana" vive en #smr
         (ChatHub primero, _, _) = CrearHub("conn-1");
-        (await primero.ConnectAsync("Ana")).Should().BeNull();
+        ((await primero.ConnectAsync("Ana")) is DomainError).Should().BeFalse("se esperaba éxito");
 
         (ChatHub segundo, _, _) = CrearHub("conn-2");
-        (await segundo.ConnectAsync("Ana", "#smr")).Should().BeNull();
+        ((await segundo.ConnectAsync("Ana", "#smr")) is DomainError).Should().BeFalse("se esperaba éxito");
 
         // Act: la Ana de #general intenta ir a #smr
-        string? error = await primero.CambiarCanalAsync("#smr");
+        Result<bool, DomainError> resultado = await primero.CambiarCanalAsync("#smr");
 
         // Assert
-        error.Should().Be(_config.ErrorUsuarioDuplicado);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConflictError>();
+        fallo.Message.Should().Be(_config.ErrorUsuarioDuplicado);
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
     }
 
@@ -544,10 +558,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.CambiarCanalAsync("#inexistente");
+        Result<bool, DomainError> resultado = await hub.CambiarCanalAsync("#inexistente");
 
         // Assert
-        error.Should().Contain("#inexistente");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Contain("#inexistente");
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
     }
 
@@ -557,10 +573,12 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-9");
 
         // Act
-        string? error = await hub.CambiarCanalAsync("#smr");
+        Result<bool, DomainError> resultado = await hub.CambiarCanalAsync("#smr");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
     }
 
     [Test]
@@ -571,10 +589,10 @@ public class ChatHubTests {
         ObtenerLista(porCanal, General).Clear();
 
         // Act
-        string? error = await hub.CambiarCanalAsync("#GENERAL"); // mayúsculas
+        Result<bool, DomainError> resultado = await hub.CambiarCanalAsync("#GENERAL"); // mayúsculas
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         ObtenerLista(porCanal, General).Should().BeEmpty();
     }
 
@@ -586,10 +604,10 @@ public class ChatHubTests {
         ObtenerLista(porCanal, General).Clear();
 
         // Act
-        string? error = await hub.CambiarNickAsync("Ana2");
+        Result<bool, DomainError> resultado = await hub.CambiarNickAsync("Ana2");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         Envio[] avisos = ObtenerLista(porCanal, General)
             .Where(e => e.Metodo == ChatHubEventos.MensajeNuevo).ToArray();
@@ -633,10 +651,12 @@ public class ChatHubTests {
         await segundo.ConnectAsync("Luis");
 
         // Act: Ana intenta llamarse Luis
-        string? error = await primero.CambiarNickAsync("Luis");
+        Result<bool, DomainError> resultado = await primero.CambiarNickAsync("Luis");
 
         // Assert
-        error.Should().Be(_config.ErrorUsuarioDuplicado);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ConflictError>();
+        fallo.Message.Should().Be(_config.ErrorUsuarioDuplicado);
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
     }
 
@@ -647,10 +667,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.CambiarNickAsync("A");
+        Result<bool, DomainError> resultado = await hub.CambiarNickAsync("A");
 
         // Assert
-        error.Should().Be(_config.ErrorUsuarioLongitud);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorUsuarioLongitud);
         _store.GetConexion("conn-1").Should().Be(new ConexionChat(General, "Ana"));
     }
 
@@ -660,10 +682,12 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-9");
 
         // Act
-        string? error = await hub.CambiarNickAsync("Ana2");
+        Result<bool, DomainError> resultado = await hub.CambiarNickAsync("Ana2");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
     }
 
     [Test]
@@ -674,10 +698,10 @@ public class ChatHubTests {
         ObtenerLista(porCanal, General).Clear();
 
         // Act: mayúsculas distintas, mismo nombre
-        string? error = await hub.CambiarNickAsync("ANA");
+        Result<bool, DomainError> resultado = await hub.CambiarNickAsync("ANA");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         ObtenerLista(porCanal, General).Should().BeEmpty();
     }
 
@@ -687,10 +711,12 @@ public class ChatHubTests {
         (ChatHub hub, _, Dictionary<string, List<Envio>> porCanal) = CrearHub("conn-5");
 
         // Act: alguien que no se ha dado de alta intenta escribir
-        string? error = await hub.SendAsync("Buenas");
+        Result<bool, DomainError> resultado = await hub.SendAsync("Buenas");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
         porCanal.Should().BeEmpty();
     }
 
@@ -702,10 +728,10 @@ public class ChatHubTests {
         ObtenerLista(porCanal, Smr).Clear();
 
         // Act
-        string? error = await hub.SendAsync("Buenas a todos");
+        Result<bool, DomainError> resultado = await hub.SendAsync("Buenas a todos");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         Envio[] difundidos = ObtenerLista(porCanal, Smr)
             .Where(e => e.Metodo == ChatHubEventos.MensajeNuevo).ToArray();
@@ -744,10 +770,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.SendAsync("   ");
+        Result<bool, DomainError> resultado = await hub.SendAsync("   ");
 
         // Assert
-        error.Should().Be(_config.ErrorMensajeVacio);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorMensajeVacio);
     }
 
     [Test]
@@ -757,10 +785,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.SendAsync(new string('a', 501));
+        Result<bool, DomainError> resultado = await hub.SendAsync(new string('a', 501));
 
         // Assert
-        error.Should().Be(_config.ErrorMensajeLongitud);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorMensajeLongitud);
     }
 
     [Test]
@@ -770,10 +800,12 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-9");
 
         // Act
-        string? error = await hub.EscribiendoAsync();
+        Result<bool, DomainError> resultado = await hub.EscribiendoAsync();
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
         _porConexion.Should().BeEmpty();
     }
 
@@ -786,11 +818,11 @@ public class ChatHubTests {
         await luis.ConnectAsync("Luis");
 
         // Act
-        string? error = await ana.EscribiendoAsync();
+        Result<bool, DomainError> resultado = await ana.EscribiendoAsync();
 
         // Assert: a Luis le llega SOLO el nombre de Ana (sin texto: este
         // evento jamás lleva lo que se está escribiendo)
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         Envio[] avisos = ObtenerLista(_porConexion, "conn-luis")
             .Where(e => e.Metodo == ChatHubEventos.Escribiendo).ToArray();
         avisos.Should().ContainSingle();
@@ -853,10 +885,12 @@ public class ChatHubTests {
         (ChatHub hub, _, _) = CrearHub("conn-5");
 
         // Act: alguien que no se ha dado de alta intenta escribir en privado
-        string? error = await hub.EnviarPrivadoAsync("Luis", "Hola");
+        Result<bool, DomainError> resultado = await hub.EnviarPrivadoAsync("Luis", "Hola");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
         _porConexion.Should().BeEmpty();
     }
 
@@ -869,10 +903,10 @@ public class ChatHubTests {
         await luis.ConnectAsync("Luis");
 
         // Act
-        string? error = await ana.EnviarPrivadoAsync("Luis", "¿nos vemos en el recreo?");
+        Result<bool, DomainError> resultado = await ana.EnviarPrivadoAsync("Luis", "¿nos vemos en el recreo?");
 
         // Assert: lo recibe el destinatario, por Clients.Client...
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         Envio[] recibidos = ObtenerLista(_porConexion, "conn-luis")
             .Where(e => e.Metodo == ChatHubEventos.PrivadoRecibido).ToArray();
@@ -926,10 +960,10 @@ public class ChatHubTests {
         await luisSmr.ConnectAsync("Luis", "#smr");
 
         // Act: Ana está en #general, así que su privado es para el Luis de SU sala
-        string? error = await ana.EnviarPrivadoAsync("luis", "Para el de mi sala");
+        Result<bool, DomainError> resultado = await ana.EnviarPrivadoAsync("luis", "Para el de mi sala");
 
         // Assert
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         ObtenerLista(_porConexion, "conn-luis-general")
             .Where(e => e.Metodo == ChatHubEventos.PrivadoRecibido).Should().ContainSingle();
         ObtenerLista(_porConexion, "conn-luis-smr").Should().BeEmpty();
@@ -944,10 +978,12 @@ public class ChatHubTests {
         await luis.ConnectAsync("Luis", "#smr");
 
         // Act
-        string? error = await ana.EnviarPrivadoAsync("Luis", "Hola");
+        Result<bool, DomainError> resultado = await ana.EnviarPrivadoAsync("Luis", "Hola");
 
         // Assert
-        error.Should().Be(_config.ErrorPrivadoSinDestino("Luis"));
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Be(_config.ErrorPrivadoSinDestino("Luis"));
         _porConexion.Should().BeEmpty();
     }
 
@@ -958,10 +994,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.EnviarPrivadoAsync("Maria", "¿Estás ahí?");
+        Result<bool, DomainError> resultado = await hub.EnviarPrivadoAsync("Maria", "¿Estás ahí?");
 
         // Assert
-        error.Should().Be(_config.ErrorPrivadoSinDestino("Maria"));
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Be(_config.ErrorPrivadoSinDestino("Maria"));
         _porConexion.Should().BeEmpty();
     }
 
@@ -972,10 +1010,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.EnviarPrivadoAsync("ana", "Hola, soy yo");
+        Result<bool, DomainError> resultado = await hub.EnviarPrivadoAsync("ana", "Hola, soy yo");
 
         // Assert: el nombre se compara sin distinguir mayúsculas, como todo
-        error.Should().Be(_config.ErrorPrivadoAUnoMismo);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be(_config.ErrorPrivadoAUnoMismo);
         _porConexion.Should().BeEmpty();
     }
 
@@ -990,10 +1030,12 @@ public class ChatHubTests {
         await hub.ConnectAsync("Ana");
 
         // Act
-        string? error = await hub.EnviarPrivadoAsync(destino, "Hola");
+        Result<bool, DomainError> resultado = await hub.EnviarPrivadoAsync(destino, "Hola");
 
         // Assert
-        error.Should().Be(_config.ErrorPrivadoDestinoVacio);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorPrivadoDestinoVacio);
         _porConexion.Should().BeEmpty();
     }
 
@@ -1006,10 +1048,12 @@ public class ChatHubTests {
         await luis.ConnectAsync("Luis");
 
         // Act: un privado se valida EXACTAMENTE igual que un mensaje normal
-        string? error = await ana.EnviarPrivadoAsync("Luis", "   ");
+        Result<bool, DomainError> resultado = await ana.EnviarPrivadoAsync("Luis", "   ");
 
         // Assert
-        error.Should().Be(_config.ErrorMensajeVacio);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Be(_config.ErrorMensajeVacio);
         _porConexion.Should().BeEmpty();
     }
 
@@ -1185,10 +1229,12 @@ public class ChatHubTests {
         HubSimulado simulado = CrearHub("conn-9");
 
         // Act
-        string? error = await simulado.Hub.ReaccionarAsync(Guid.NewGuid(), "👍");
+        Result<bool, DomainError> resultado = await simulado.Hub.ReaccionarAsync(Guid.NewGuid(), "👍");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
         simulado.PorCanal.Should().BeEmpty();
     }
 
@@ -1199,12 +1245,14 @@ public class ChatHubTests {
         await ana.Hub.ConnectAsync("Ana");
 
         // Act: primero se valida el emoji, antes incluso de mirar el mensaje
-        string? error = await ana.Hub.ReaccionarAsync(Guid.NewGuid(), "🔥");
+        Result<bool, DomainError> resultado = await ana.Hub.ReaccionarAsync(Guid.NewGuid(), "🔥");
 
         // Assert: se explica el error Y se enseña la lista, para no dejar
         // al usuario con un "no" sin más
-        error.Should().Contain("Emoji no admitido");
-        error.Should().Contain("👍");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
+        fallo.Message.Should().Contain("Emoji no admitido");
+        fallo.Message.Should().Contain("👍");
         ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.ReaccionActualizada).Should().BeEmpty();
     }
 
@@ -1219,12 +1267,12 @@ public class ChatHubTests {
         MensajeDto mensaje = _store.GetHistorial(General).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act
-        string? error = await ana.Hub.ReaccionarAsync(mensaje.Id, "👍");
+        Result<bool, DomainError> resultado = await ana.Hub.ReaccionarAsync(mensaje.Id, "👍");
 
         // Assert: sin error y con la emisión al GRUPO del canal, en el que
         // están dados de alta los dos (el emisor incluido: él también debe
         // ver su propio chip)
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         EstaEnGrupo("conn-ana", General).Should().BeTrue();
         EstaEnGrupo("conn-luis", General).Should().BeTrue();
 
@@ -1247,11 +1295,11 @@ public class ChatHubTests {
         await ana.Hub.ReaccionarAsync(mensaje.Id, "👍");
 
         // Act: el mismo gesto otra vez es quitar, no duplicar
-        string? error = await ana.Hub.ReaccionarAsync(mensaje.Id, "👍");
+        Result<bool, DomainError> resultado = await ana.Hub.ReaccionarAsync(mensaje.Id, "👍");
 
         // Assert: el estado llega VACÍO, que es como el cliente sabe que
         // debe borrar la fila de reacciones entera
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         List<Envio> emitidos = ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.ReaccionActualizada);
         emitidos.Should().HaveCount(2);
 
@@ -1271,11 +1319,13 @@ public class ChatHubTests {
         MensajeDto mensajeSmr = _store.GetHistorial(Smr).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act: ...y Ana, desde #general, intenta reaccionarle
-        string? error = await ana.Hub.ReaccionarAsync(mensajeSmr.Id, "👍");
+        Result<bool, DomainError> resultado = await ana.Hub.ReaccionarAsync(mensajeSmr.Id, "👍");
 
         // Assert: el mensaje no está en SU canal, y el error es el mismo que
         // el de un mensaje que ya salió de la caché
-        error.Should().Be("Ese mensaje ya no está en el canal");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Be("Ese mensaje ya no está en el canal");
         ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.ReaccionActualizada).Should().BeEmpty();
     }
 
@@ -1287,10 +1337,12 @@ public class ChatHubTests {
         MensajeDto aviso = _store.GetHistorial(General).Single(m => m.Tipo == TipoMensaje.Sistema);
 
         // Act
-        string? error = await ana.ReaccionarAsync(aviso.Id, "👍");
+        Result<bool, DomainError> resultado = await ana.ReaccionarAsync(aviso.Id, "👍");
 
         // Assert
-        error.Should().Be("Ese mensaje ya no está en el canal");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Be("Ese mensaje ya no está en el canal");
     }
 
     [Test]
@@ -1382,10 +1434,13 @@ public class ChatHubTests {
         int emitidos = ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.MensajeNuevo).Count;
 
         // Act
-        string? aviso = await ana.Hub.SendAsync("este mensaje no debe pasar");
+        Result<bool, DomainError> resultado = await ana.Hub.SendAsync("este mensaje no debe pasar");
 
-        // Assert: el cliente ve el aviso y el canal queda intacto
-        aviso.Should().Be(_config.AvisoRafaga);
+        // Assert: el cliente ve el aviso (con su TIPO: es una regla de negocio,
+        // no una falta de forma) y el canal queda intacto
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be(_config.AvisoRafaga);
         ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.MensajeNuevo)
             .Count.Should().Be(emitidos, "con la cuota agotada no se difunde nada");
         _store.GetHistorial(General)
@@ -1399,11 +1454,12 @@ public class ChatHubTests {
         await ana.Hub.ConnectAsync("Ana", General);
 
         // Act: un mensaje inválido devuelve SU error de validación
-        string? error = await ana.Hub.SendAsync("   ");
+        Result<bool, DomainError> resultado = await ana.Hub.SendAsync("   ");
 
         // Assert: la cuota se consulta DESPUÉS de validar, así que un
         // mensaje malformado ni siquiera la toca (no gasta cuota ajena)
-        error.Should().NotBeNull();
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
         _rafagas.Verify(r => r.Intentar(It.IsAny<string>(), It.IsAny<DateTime>()),
             Times.Never);
     }
@@ -1418,10 +1474,12 @@ public class ChatHubTests {
         await ana.Hub.ConnectAsync("Ana", General);
 
         // Act: los privados son escritura del aula y comparten la cuota
-        string? aviso = await ana.Hub.EnviarPrivadoAsync("Luis", "hola");
+        Result<bool, DomainError> resultado = await ana.Hub.EnviarPrivadoAsync("Luis", "hola");
 
         // Assert
-        aviso.Should().Be(_config.AvisoRafaga);
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be(_config.AvisoRafaga);
         ana.AlCaller.Should()
             .NotContain(e => e.Metodo == ChatHubEventos.PrivadoRecibido);
     }
@@ -1627,10 +1685,12 @@ public class ChatHubTests {
         HubSimulado simulado = CrearHub("conn-9");
 
         // Act
-        string? error = await simulado.Hub.EditarMensajeAsync(Guid.NewGuid(), "Texto nuevo");
+        Result<bool, DomainError> resultado = await simulado.Hub.EditarMensajeAsync(Guid.NewGuid(), "Texto nuevo");
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
         simulado.PorCanal.Should().BeEmpty();
     }
 
@@ -1644,10 +1704,11 @@ public class ChatHubTests {
         MensajeDto mensaje = _store.GetHistorial(General).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act
-        string? error = await ana.Hub.EditarMensajeAsync(mensaje.Id, "   ");
+        Result<bool, DomainError> resultado = await ana.Hub.EditarMensajeAsync(mensaje.Id, "   ");
 
         // Assert: el MISMO validador que un envío, y sin emitir nada
-        error.Should().NotBeNullOrEmpty();
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<ValidationError>();
         ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.MensajeEditado).Should().BeEmpty();
     }
 
@@ -1662,11 +1723,11 @@ public class ChatHubTests {
         MensajeDto mensaje = _store.GetHistorial(General).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act
-        string? error = await ana.Hub.EditarMensajeAsync(mensaje.Id, "Buenas tardes a todos");
+        Result<bool, DomainError> resultado = await ana.Hub.EditarMensajeAsync(mensaje.Id, "Buenas tardes a todos");
 
         // Assert: sin error y con la emisión al GRUPO del canal (el emisor
         // incluido: él también debe ver el texto nuevo en su fila)
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         List<Envio> emitidos = ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.MensajeEditado);
         emitidos.Should().ContainSingle();
@@ -1691,10 +1752,12 @@ public class ChatHubTests {
         MensajeDto mensaje = _store.GetHistorial(General).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act
-        string? error = await luis.Hub.EditarMensajeAsync(mensaje.Id, "Texto ajeno");
+        Result<bool, DomainError> resultado = await luis.Hub.EditarMensajeAsync(mensaje.Id, "Texto ajeno");
 
         // Assert
-        error.Should().Be("Solo puedes modificar tus propios mensajes");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("Solo puedes modificar tus propios mensajes");
         ObtenerListaEventos(luis.PorCanal, General, ChatHubEventos.MensajeEditado).Should().BeEmpty();
     }
 
@@ -1711,10 +1774,12 @@ public class ChatHubTests {
         // Act: ...y Ana, desde #general, intenta editarlo. El canal sale del
         // REGISTRO de la conexión (patrón de la Fase 4.3): no hay ni forma
         // de pasarle la sala de al lado
-        string? error = await ana.Hub.EditarMensajeAsync(mensajeSmr.Id, "Texto trucado");
+        Result<bool, DomainError> resultado = await ana.Hub.EditarMensajeAsync(mensajeSmr.Id, "Texto trucado");
 
         // Assert
-        error.Should().Be("Ese mensaje ya no está en el canal");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<NotFoundError>();
+        fallo.Message.Should().Be("Ese mensaje ya no está en el canal");
     }
 
     [Test]
@@ -1723,10 +1788,12 @@ public class ChatHubTests {
         HubSimulado simulado = CrearHub("conn-9");
 
         // Act
-        string? error = await simulado.Hub.BorrarMensajeAsync(Guid.NewGuid());
+        Result<bool, DomainError> resultado = await simulado.Hub.BorrarMensajeAsync(Guid.NewGuid());
 
         // Assert
-        error.Should().Be("No estás registrado en el canal, vuelve a conectarte");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("No estás registrado en el canal, vuelve a conectarte");
         simulado.PorCanal.Should().BeEmpty();
     }
 
@@ -1741,10 +1808,10 @@ public class ChatHubTests {
         MensajeDto mensaje = _store.GetHistorial(General).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act
-        string? error = await ana.Hub.BorrarMensajeAsync(mensaje.Id);
+        Result<bool, DomainError> resultado = await ana.Hub.BorrarMensajeAsync(mensaje.Id);
 
         // Assert: con el Id basta — cada cliente quita la fila si la tiene
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         List<Envio> emitidos = ObtenerListaEventos(ana.PorCanal, General, ChatHubEventos.MensajeBorrado);
         emitidos.Should().ContainSingle();
@@ -1765,11 +1832,13 @@ public class ChatHubTests {
         MensajeDto mensaje = _store.GetHistorial(General).Last(m => m.Tipo == TipoMensaje.Normal);
 
         // Act
-        string? error = await luis.Hub.BorrarMensajeAsync(mensaje.Id);
+        Result<bool, DomainError> resultado = await luis.Hub.BorrarMensajeAsync(mensaje.Id);
 
         // Assert: el borrado es definitivo, así que el rechazo tiene que
         // ser EXACTO — y el mensaje sigue en la caché
-        error.Should().Be("Solo puedes modificar tus propios mensajes");
+        if (resultado is not DomainError fallo) throw new InvalidOperationException("Se esperaba un error");
+        fallo.Should().BeOfType<BusinessRuleError>();
+        fallo.Message.Should().Be("Solo puedes modificar tus propios mensajes");
         ObtenerListaEventos(luis.PorCanal, General, ChatHubEventos.MensajeBorrado).Should().BeEmpty();
         _store.GetHistorial(General).Should().Contain(m => m.Id == mensaje.Id);
     }

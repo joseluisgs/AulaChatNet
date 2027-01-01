@@ -4,6 +4,7 @@ using AulaChatNet.Server.Models;
 using AulaChatNet.Server.Persistencia;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
 using Microsoft.Extensions.Options;
 
@@ -48,14 +49,26 @@ public class ChatStore(
     IOptions<ChatConfig> opciones,
     IMensajesRepository? repository = null,
     ILogger<ChatStore>? logger = null) : IChatStore {
-    private const string ErrorConexionYaRegistrada = "Esta conexión ya está registrada en el canal";
-    private const string ErrorSinRegistro = "No estás registrado en el canal, vuelve a conectarte";
+    // Errores como DATOS DE DOMINIO (y no como textos sueltos): el tipo dice
+    // QUÉ falló —un conflicto, una regla, un mensaje ausente— y el hub puede
+    // devolverlo tal cual por la red sin tener que adivinar nada comparando
+    // cadenas. Son estáticos porque un record es inmutable: una instancia
+    // compartida es exactamente igual que crear otra nueva.
+    private static readonly DomainError ErrorConexionYaRegistrada =
+        new ConflictError("Esta conexión ya está registrada en el canal");
 
-    // Errores de edición y borrado (Fase 4.4), en el MISMO estilo que el resto:
-    // texto en español que el cliente muestra tal cual
-    private const string ErrorMensajeNoEncontrado = "Ese mensaje ya no está en el canal";
-    private const string ErrorMensajeNoModificable = "Ese mensaje no se puede modificar";
-    private const string ErrorMensajeAjeno = "Solo puedes modificar tus propios mensajes";
+    private static readonly DomainError ErrorSinRegistro =
+        new BusinessRuleError("No estás registrado en el canal, vuelve a conectarte");
+
+    // Errores de edición y borrado (Fase 4.4), con su hoja correspondiente
+    private static readonly DomainError ErrorMensajeNoEncontrado =
+        new NotFoundError("Ese mensaje ya no está en el canal");
+
+    private static readonly DomainError ErrorMensajeNoModificable =
+        new BusinessRuleError("Ese mensaje no se puede modificar");
+
+    private static readonly DomainError ErrorMensajeAjeno =
+        new BusinessRuleError("Solo puedes modificar tus propios mensajes");
 
     private readonly ConcurrentDictionary<string, EstadoCanal> _canales = new(StringComparer.OrdinalIgnoreCase);
 
@@ -89,7 +102,7 @@ public class ChatStore(
     public ChannelReader<(string Canal, MensajeDto Mensaje)> ColaEscritura => _colaEscritura.Reader;
 
     /// <inheritdoc />
-    public string? AddUsuario(string canal, string usuario, string connectionId) {
+    public DomainError? AddUsuario(string canal, string usuario, string connectionId) {
         EstadoCanal estado = _canales.GetOrAdd(canal, _ => new EstadoCanal());
 
         // Chequeo rápido previo: una conexión no puede darse de alta dos veces
@@ -104,7 +117,7 @@ public class ChatStore(
         // TryAdd atómico POR CANAL: si alguien llegó primero con ese nombre
         // en este canal, se rechaza sin necesidad de bloquear nada
         if (!estado.UsuariosPorNombre.TryAdd(clave, nuevo)) {
-            return Config.ErrorUsuarioDuplicado;
+            return new ConflictError(Config.ErrorUsuarioDuplicado);
         }
 
         // Carrera posible: dos conexiones registrando el mismo nombre a la vez.
@@ -120,7 +133,7 @@ public class ChatStore(
     }
 
     /// <inheritdoc />
-    public string? CambiarCanal(string connectionId, string canalNuevo) {
+    public DomainError? CambiarCanal(string connectionId, string canalNuevo) {
         if (!_conexiones.TryGetValue(connectionId, out Conexion? conexion)) {
             return ErrorSinRegistro;
         }
@@ -135,7 +148,7 @@ public class ChatStore(
 
         // Unicidad del nombre en el canal de DESTINO
         if (!estadoNuevo.UsuariosPorNombre.TryAdd(clave, conexion.Datos)) {
-            return Config.ErrorUsuarioDuplicado;
+            return new ConflictError(Config.ErrorUsuarioDuplicado);
         }
 
         // Mover la conexión: TryUpdate es atómico y solo actualiza si el
@@ -157,7 +170,7 @@ public class ChatStore(
     }
 
     /// <inheritdoc />
-    public string? CambiarNick(string connectionId, string nuevoNick) {
+    public DomainError? CambiarNick(string connectionId, string nuevoNick) {
         if (!_conexiones.TryGetValue(connectionId, out Conexion? conexion)) {
             return ErrorSinRegistro;
         }
@@ -175,7 +188,7 @@ public class ChatStore(
 
         // Unicidad del NUEVO nombre en SU canal actual
         if (!conexion.Estado.UsuariosPorNombre.TryAdd(claveNueva, nuevo)) {
-            return Config.ErrorUsuarioDuplicado;
+            return new ConflictError(Config.ErrorUsuarioDuplicado);
         }
 
         // Mover la conexión: conservamos la hora de entrada de la sesión,
@@ -310,7 +323,7 @@ public class ChatStore(
     }
 
     /// <inheritdoc />
-    public async Task<(MensajeDto? Mensaje, string? Error)> EditarMensajeAsync(
+    public async Task<(MensajeDto? Mensaje, DomainError? Error)> EditarMensajeAsync(
         string canal, Guid idMensaje, string texto, string usuario, CancellationToken cancelacion = default) {
         if (!_canales.TryGetValue(canal, out EstadoCanal? estado)) {
             return (null, ErrorMensajeNoEncontrado);
@@ -363,7 +376,7 @@ public class ChatStore(
     }
 
     /// <inheritdoc />
-    public async Task<(bool Borrado, string? Error)> BorrarMensajeAsync(
+    public async Task<(bool Borrado, DomainError? Error)> BorrarMensajeAsync(
         string canal, Guid idMensaje, string usuario, CancellationToken cancelacion = default) {
         if (!_canales.TryGetValue(canal, out EstadoCanal? estado)) {
             return (false, ErrorMensajeNoEncontrado);

@@ -2,7 +2,9 @@ using System.Reactive.Subjects;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
+using AulaChatNet.Shared.Results;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -21,8 +23,13 @@ namespace AulaChatNet.Client.Blazor.Components.State;
 ///     <see cref="ChatHubEventos" />, la misma fuente que usa el servidor.
 /// </remarks>
 public class ChatStore : IChatStore {
-    /// <summary>Error devuelto al invocar el hub con la conexión caída.</summary>
-    private const string ErrorSinConexion = "Sin conexión con el servidor";
+    /// <summary>
+    ///     Error devuelto al invocar el hub con la conexión caída. Es un
+    ///     <c>ConnectionError</c> —la misma hoja que fabrica el traductor de
+    ///     excepciones— para que la vista lo trate igual que cualquier otro
+    ///     fallo de red, sin mirar textos.
+    /// </summary>
+    private static readonly ConnectionError ErrorSinConexion = new("Sin conexión con el servidor");
 
     /// <summary>
     ///     Tamaño de página que pide el cliente al cargar mensajes antiguos. El
@@ -333,7 +340,7 @@ public class ChatStore : IChatStore {
     public EstadoConexion EstadoValor => _estado.Value;
 
     /// <inheritdoc />
-    public async Task<ResultadoConexion> ConectarAsync(string usuario, string canal) {
+    public async Task<Result<bool, DomainError>> ConectarAsync(string usuario, string canal) {
         try {
             // Aquí se "despierta" el flag de cierre intencionado: el Closed
             // tardío de un intento anterior (rechazo o salida) ya no debe
@@ -350,26 +357,28 @@ public class ChatStore : IChatStore {
             // (excepción y URL intentada) para poder diagnosticar
             _log.LogError(ex, "No se pudo conectar con {UrlHub}: {Motivo}", _urlHub, ex.Message);
 
-            return new ResultadoConexion(
-                $"No se pudo conectar con el servidor: {MensajesError.DescripcionDe(ex)}",
-                false);
+            return new ConnectionError(
+                $"No se pudo conectar con el servidor: {MensajesError.DescripcionDe(ex)}");
         }
 
-        string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await _conexion.InvokeAsync<Result<bool, DomainError>>(
+            ChatHubMetodos.Conectar, usuario, canal);
 
-        if (error is not null) {
+        if (resultado is DomainError fallo) {
             // El servidor respondió y rechazó el alta (p. ej. nombre en uso):
             // cerramos para no dejar estados colgados. El cierre es NUESTRO,
             // así que Closed no lanza ningún aviso — y como ese evento puede
             // llegar DESPUÉS de que StopAsync devuelva, el flag NO se
             // resetea aquí (lo hará la próxima ConectarAsync): así no hay
             // aviso ni warning fantasma tras un rechazo.
-            _log.LogWarning("El hub rechazó a {Usuario} en {Canal}: {Error}", usuario, canal, error);
+            _log.LogWarning(
+                "El hub rechazó a {Usuario} en {Canal}: [{Tipo}] {Error}",
+                usuario, canal, fallo.GetType().Name, fallo.Message);
             _estado.OnNext(EstadoConexion.Desconectado);
             _cierreIntencionado = true;
             await _conexion.StopAsync();
 
-            return new ResultadoConexion(error, true);
+            return fallo;
         }
 
         // Identidad de cara a la reconexión y de cara a la UI (barra y panel)
@@ -379,41 +388,43 @@ public class ChatStore : IChatStore {
         _estado.OnNext(EstadoConexion.Conectado);
         _enSesion.OnNext(true);
 
-        return new ResultadoConexion(null, true);
+        return true;
     }
 
     /// <inheritdoc />
-    public async Task<string?> EnviarAsync(string texto) {
+    public async Task<Result<bool, DomainError>> EnviarAsync(string texto) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.Enviar, texto);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, texto);
 
             // El mensaje salió: se corta la señal de escritura de la ventana
             // en curso (si no, llegaría un instante después y repondría al
             // autor en la lista de "escribiendo" con el mensaje ya en pantalla)
-            if (error is null) {
+            if (resultado is bool) {
                 _senalEscritura.Envio();
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             // Conexión caída: InvokeAsync LANZA en vez de devolver el error
-            // del servidor, así que lo convertimos al mismo patrón string?
+            // del servidor, así que lo convertimos al mismo patrón Result
             return ErrorSinConexion;
         }
     }
 
     /// <inheritdoc />
-    public async Task<string?> EnviarPrivadoAsync(string destinatario, string texto) {
+    public async Task<Result<bool, DomainError>> EnviarPrivadoAsync(string destinatario, string texto) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(
-                ChatHubMetodos.EnviarPrivado, destinatario, texto);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(
+                    ChatHubMetodos.EnviarPrivado, destinatario, texto);
 
             // Mismo corte de señal que un mensaje normal: el privado salió
-            if (error is null) {
+            if (resultado is bool) {
                 _senalEscritura.Envio();
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             // Mismo traductor que EnviarAsync: sin conexión, error en español
             return ErrorSinConexion;
@@ -421,11 +432,11 @@ public class ChatStore : IChatStore {
     }
 
     /// <inheritdoc />
-    public async Task<string?> ReaccionarAsync(Guid idMensaje, string emoji) {
+    public async Task<Result<bool, DomainError>> ReaccionarAsync(Guid idMensaje, string emoji) {
         try {
             // El eco vuelve por REACCION ACTUALIZADA: la vista se pinta SOLO
             // desde ahí, igual que con los mensajes — el cliente no calcula nada
-            return await _conexion.InvokeAsync<string?>(
+            return await _conexion.InvokeAsync<Result<bool, DomainError>>(
                 ChatHubMetodos.Reaccionar, idMensaje, emoji);
         } catch (Exception) {
             return ErrorSinConexion;
@@ -433,12 +444,12 @@ public class ChatStore : IChatStore {
     }
 
     /// <inheritdoc />
-    public async Task<string?> EditarMensajeAsync(Guid idMensaje, string texto) {
+    public async Task<Result<bool, DomainError>> EditarMensajeAsync(Guid idMensaje, string texto) {
         try {
             // El eco vuelve por MENSAJE EDITADO con el mensaje completo: la
             // store solo sustituye la fila que cambia — mismo camino de
             // reemplazo que los mensajes y las reacciones
-            return await _conexion.InvokeAsync<string?>(
+            return await _conexion.InvokeAsync<Result<bool, DomainError>>(
                 ChatHubMetodos.Editar, idMensaje, texto);
         } catch (Exception) {
             return ErrorSinConexion;
@@ -446,11 +457,11 @@ public class ChatStore : IChatStore {
     }
 
     /// <inheritdoc />
-    public async Task<string?> BorrarMensajeAsync(Guid idMensaje) {
+    public async Task<Result<bool, DomainError>> BorrarMensajeAsync(Guid idMensaje) {
         try {
             // El eco vuelve por MENSAJE BORRADO con solo el Id: la store
             // quita la fila y sus chips de la vista
-            return await _conexion.InvokeAsync<string?>(
+            return await _conexion.InvokeAsync<Result<bool, DomainError>>(
                 ChatHubMetodos.Borrar, idMensaje);
         } catch (Exception) {
             return ErrorSinConexion;
@@ -458,32 +469,34 @@ public class ChatStore : IChatStore {
     }
 
     /// <inheritdoc />
-    public async Task<string?> CambiarCanalAsync(string canal) {
+    public async Task<Result<bool, DomainError>> CambiarCanalAsync(string canal) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.CambiarCanal, canal);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.CambiarCanal, canal);
 
-            if (error is null) {
+            if (resultado is bool) {
                 _canalActual.OnNext(_config.EncontrarCanal(canal));
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             return ErrorSinConexion;
         }
     }
 
     /// <inheritdoc />
-    public async Task<string?> CambiarNickAsync(string nuevoNick) {
+    public async Task<Result<bool, DomainError>> CambiarNickAsync(string nuevoNick) {
         try {
-            string? error = await _conexion.InvokeAsync<string?>(ChatHubMetodos.CambiarNick, nuevoNick);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.CambiarNick, nuevoNick);
 
-            if (error is null) {
+            if (resultado is bool) {
                 // La reconexión y la barra usarán el nick nuevo
                 _usuarioActual = nuevoNick;
                 _nick.OnNext(nuevoNick);
             }
 
-            return error;
+            return resultado;
         } catch (Exception) {
             return ErrorSinConexion;
         }
@@ -550,9 +563,9 @@ public class ChatStore : IChatStore {
     }
 
     /// <inheritdoc />
-    public async Task<string?> ReconectarAsync() {
+    public async Task<Result<bool, DomainError>> ReconectarAsync() {
         if (_usuarioActual is null || _canalActual.Value is null) {
-            return "No hay ninguna sesión previa para reconectar";
+            return new BusinessRuleError("No hay ninguna sesión previa para reconectar");
         }
 
         try {
@@ -560,23 +573,24 @@ public class ChatStore : IChatStore {
             _estado.OnNext(EstadoConexion.Conectando);
             await _conexion.StartAsync();
 
-            string? error = await _conexion.InvokeAsync<string?>(
-                ChatHubMetodos.Conectar, _usuarioActual, _canalActual.Value);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(
+                    ChatHubMetodos.Conectar, _usuarioActual, _canalActual.Value);
 
-            if (error is not null) {
+            if (resultado is DomainError fallo) {
                 _estado.OnNext(EstadoConexion.Desconectado);
-                return error;
+                return fallo;
             }
 
             _estado.OnNext(EstadoConexion.Conectado);
-            return null;
+            return true;
         } catch (Exception ex) {
             _estado.OnNext(EstadoConexion.Desconectado);
 
             // Mismo traductor que la terminal: en pantalla, palabras de
             // usuario — jamás el tipo de la excepción
             _log.LogWarning(ex, "No se pudo reconectar con {UrlHub}: {Motivo}", _urlHub, ex.Message);
-            return $"No se pudo reconectar: {MensajesError.DescripcionDe(ex)}";
+            return new ConnectionError($"No se pudo reconectar: {MensajesError.DescripcionDe(ex)}");
         }
     }
 
@@ -684,7 +698,7 @@ public class ChatStore : IChatStore {
         }
 
         try {
-            await _conexion.InvokeAsync<string?>(ChatHubMetodos.Escribiendo);
+            await _conexion.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Escribiendo);
         } catch (Exception) {
             // La conexión se cayó justo entre la comprobación y la llamada
         }
@@ -707,14 +721,16 @@ public class ChatStore : IChatStore {
         }
 
         try {
-            string? error = await _conexion.InvokeAsync<string?>(
-                ChatHubMetodos.Conectar, _usuarioActual, _canalActual.Value);
+            Result<bool, DomainError> resultado = await _conexion
+                .InvokeAsync<Result<bool, DomainError>>(
+                    ChatHubMetodos.Conectar, _usuarioActual, _canalActual.Value);
 
             // El servidor re-registra y RE-ENVÍA historial, lista y
             // estadísticas; este aviso solo confirma el alta local
-            Aviso(error is null
-                ? $"Reconectado: vuelto a entrar en {_canalActual.Value} como {_usuarioActual}."
-                : $"No pude volver a registrar la sesión: {error}");
+            Aviso(resultado switch {
+                bool => $"Reconectado: vuelto a entrar en {_canalActual.Value} como {_usuarioActual}.",
+                DomainError fallo => $"No pude volver a registrar la sesión: {fallo.Message}"
+            });
         } catch (Exception ex) {
             // Se cayó otra vez mientras re-registrábamos: el bucle de la
             // conexión ya se encarga de reconectar (Reconnecting/Reconnected)

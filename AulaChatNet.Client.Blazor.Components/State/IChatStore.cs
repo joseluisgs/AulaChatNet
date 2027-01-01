@@ -1,4 +1,6 @@
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 
 namespace AulaChatNet.Client.Blazor.Components.State;
 
@@ -13,6 +15,10 @@ namespace AulaChatNet.Client.Blazor.Components.State;
 ///         Regla de presentación: los errores de CAMPO se pintan junto al campo
 ///         (panel de entrada, caja de texto) y los errores de CONEXIÓN entran en el
 ///         flujo de mensajes con <see cref="Aviso" />, como un mensaje de sistema.
+///         Regla de retorno: quien escribe devuelve <c>Result&lt;bool, DomainError&gt;</c>
+///         —<c>true</c> o la hoja de error que mandó el servidor (o un
+///         <c>ConnectionError</c> si no hubo red)— y la vista decide el flujo
+///         con un <c>switch</c> por TIPOS, nunca comparando textos.
 ///     </remarks>
 /// </summary>
 public interface IChatStore : IDisposable {
@@ -163,16 +169,20 @@ public interface IChatStore : IDisposable {
     /// <param name="usuario">Nombre ya recortado y validado por el llamador.</param>
     /// <param name="canal">Canal ya validado por el llamador.</param>
     /// <returns>
-    ///     <see cref="ResultadoConexion" />: sin error si todo fue bien; con el
-    ///     mensaje traducido para el usuario y la distinción de si el servidor
-    ///     respondió (rechazo) o no se pudo alcanzar (fallo de red).
+    ///     <c>true</c> si el alta salió bien; si no, la hoja que mandó el
+    ///     servidor (<see cref="ValidationError" />, <see cref="ConflictError" />,
+    ///     <see cref="NotFoundError" />...) o un <see cref="ConnectionError" />
+    ///     si no hubo red. De ese TIPO depende que se repregunte el nick o no.
     /// </returns>
-    Task<ResultadoConexion> ConectarAsync(string usuario, string canal);
+    Task<Result<bool, DomainError>> ConectarAsync(string usuario, string canal);
 
     /// <summary>Difunde un texto al canal actual.</summary>
     /// <param name="texto">Texto ya recortado.</param>
-    /// <returns>null si fue correcto; el error del servidor o de conexión si no.</returns>
-    Task<string?> EnviarAsync(string texto);
+    /// <returns>
+    ///     <c>true</c> si salió; la hoja de error del servidor o un
+    ///     <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    Task<Result<bool, DomainError>> EnviarAsync(string texto);
 
     /// <summary>
     ///     Envía un mensaje a UNA persona del canal actual. El eco vuelve por el
@@ -181,8 +191,12 @@ public interface IChatStore : IDisposable {
     /// </summary>
     /// <param name="destinatario">Nombre de quien lo recibe (validado por el llamador).</param>
     /// <param name="texto">Texto ya recortado.</param>
-    /// <returns>null si fue correcto; el error del servidor o de conexión si no.</returns>
-    Task<string?> EnviarPrivadoAsync(string destinatario, string texto);
+    /// <returns>
+    ///     <c>true</c> si salió; la hoja de error del servidor (destino
+    ///     inexistente, cuota de ráfagas, texto inválido...) o un
+    ///     <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    Task<Result<bool, DomainError>> EnviarPrivadoAsync(string destinatario, string texto);
 
     /// <summary>
     ///     Alterna una reacción sobre un mensaje del canal actual (el mismo
@@ -192,8 +206,12 @@ public interface IChatStore : IDisposable {
     /// </summary>
     /// <param name="idMensaje">Mensaje a reaccionar (el de la fila elegida).</param>
     /// <param name="emoji">Emoji YA validado contra la lista cerrada por el llamador (el servidor vuelve a validar).</param>
-    /// <returns>null si fue correcto; el error del servidor o de conexión si no.</returns>
-    Task<string?> ReaccionarAsync(Guid idMensaje, string emoji);
+    /// <returns>
+    ///     <c>true</c> si el alterna salió; <see cref="ValidationError" /> si el
+    ///     emoji no está en la lista, <see cref="NotFoundError" /> si el mensaje
+    ///     ya no está o un <see cref="ConnectionError" /> si no hubo red.
+    /// </returns>
+    Task<Result<bool, DomainError>> ReaccionarAsync(Guid idMensaje, string emoji);
 
     /// <summary>
     ///     Edita el texto de UN mensaje propio del canal actual (Fase 4.4). El
@@ -204,8 +222,11 @@ public interface IChatStore : IDisposable {
     /// </summary>
     /// <param name="idMensaje">Mensaje a editar (el de la fila elegida).</param>
     /// <param name="texto">Nuevo texto ya recortado y validado en local.</param>
-    /// <returns>null si fue correcto; el error del servidor o de conexión si no.</returns>
-    Task<string?> EditarMensajeAsync(Guid idMensaje, string texto);
+    /// <returns>
+    ///     <c>true</c> si salió; la hoja de error correspondiente o un
+    ///     <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    Task<Result<bool, DomainError>> EditarMensajeAsync(Guid idMensaje, string texto);
 
     /// <summary>
     ///     Borra UN mensaje propio del canal actual (Fase 4.4), con las mismas
@@ -214,25 +235,39 @@ public interface IChatStore : IDisposable {
     ///     mapa de reacciones. El borrado es definitivo.
     /// </summary>
     /// <param name="idMensaje">Mensaje a borrar (el de la fila elegida).</param>
-    /// <returns>null si fue correcto; el error del servidor o de conexión si no.</returns>
-    Task<string?> BorrarMensajeAsync(Guid idMensaje);
+    /// <returns>
+    ///     <c>true</c> si se borró; la hoja de error correspondiente o un
+    ///     <see cref="ConnectionError" /> si la conexión estaba caída.
+    /// </returns>
+    Task<Result<bool, DomainError>> BorrarMensajeAsync(Guid idMensaje);
 
     /// <summary>Cambia al canal dado (el historial nuevo llega después por evento).</summary>
     /// <param name="canal">Canal de destino.</param>
-    /// <returns>null si el cambio fue correcto; el error, si no.</returns>
-    Task<string?> CambiarCanalAsync(string canal);
+    /// <returns>
+    ///     <c>true</c> si el cambio fue correcto; la hoja de error del
+    ///     servidor o un <see cref="ConnectionError" /> si no hubo red.
+    /// </returns>
+    Task<Result<bool, DomainError>> CambiarCanalAsync(string canal);
 
     /// <summary>Cambia el nombre en caliente dentro del canal actual.</summary>
     /// <param name="nuevoNick">Nuevo nombre ya validado.</param>
-    /// <returns>null si el cambio fue correcto; el error, si no.</returns>
-    Task<string?> CambiarNickAsync(string nuevoNick);
+    /// <returns>
+    ///     <c>true</c> si el cambio fue correcto; <see cref="ConflictError" />
+    ///     si ya lo tiene otra persona, <see cref="ValidationError" /> si no
+    ///     pasa la validación o un <see cref="ConnectionError" /> si no hubo red.
+    /// </returns>
+    Task<Result<bool, DomainError>> CambiarNickAsync(string nuevoNick);
 
     /// <summary>
     ///     Reconexión manual para cuando la automática de SignalR se ha agotado:
     ///     vuelve a arrancar el transporte y a dar de alta con la sesión actual.
     /// </summary>
-    /// <returns>null si se volvió a entrar; el error, si no.</returns>
-    Task<string?> ReconectarAsync();
+    /// <returns>
+    ///     <c>true</c> si se volvió a entrar; <see cref="BusinessRuleError" />
+    ///     si no había sesión previa, el error del servidor si rechazó el alta
+    ///     o un <see cref="ConnectionError" /> si no hubo red.
+    /// </returns>
+    Task<Result<bool, DomainError>> ReconectarAsync();
 
     /// <summary>Cierra la conexión de forma ordenada y cierra la sesión de la UI.</summary>
     Task CerrarAsync();

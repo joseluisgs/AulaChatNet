@@ -2,7 +2,7 @@
   <!--
     Versiones centralizadas de paquetes NuGet (Central Package Management).
     Los .csproj referencian paquetes SIN versión; la única fuente de verdad es este fichero.
-    Versiones alineadas con el proyecto de referencia TiendaDawApi-NetCore (.NET 10).
+    Versiones alineadas con el proyecto de referencia TiendaDawApi-NetCore (.NET 11).
   -->
   <PropertyGroup>
     <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
@@ -10,12 +10,12 @@
 
   <ItemGroup>
     <!-- ══════════════ Clientes ══════════════ -->
-    <!-- SignalR: cliente compartido por Terminal y Blazor (10.0.13: incluye el parche de GHSA-334f-vvp4-7g6p) -->
-    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="10.0.13" />
+    <!-- SignalR: cliente compartido por Terminal y Blazor (11.0.1: línea parcheada de .NET 11) -->
+    <PackageVersion Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.1" />
 
     <!-- Configuración de clientes (appsettings.json de cada proyecto) -->
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Json" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.Extensions.Configuration.Binder" Version="11.0.1" />
 
     <!-- Rx.NET: capa reactiva (mensajes entrantes como IObservable) -->
     <PackageVersion Include="System.Reactive" Version="6.0.1" />
@@ -23,20 +23,22 @@
     <!-- Spectre.Console: UI de terminal elegante (paneles, colores, Live) -->
     <PackageVersion Include="Spectre.Console" Version="0.57.2" />
 
-    <!-- Blazor WebAssembly (10.0.13: misma línea parcheada que SignalR.Client) -->
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="10.0.13" />
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="10.0.13" />
+    <!-- Blazor WebAssembly (11.0.1: misma línea parcheada que SignalR.Client;
+         además fija la versión estable de Components.Web en el grafo de bUnit,
+         que como mínimo pide 11.0.0-rc.1 y si no, colgaría un rc vulnerable) -->
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.1" />
 
     <!-- Componentes Blazor para la Razor Class Library compartida (Client.Web):
          la usan el host WebAssembly Y el de escritorio (WPF con BlazorWebView),
          así que NO se referencia el shared framework Microsoft.AspNetCore.App
          (un FrameworkReference rompe la compilación WASM con NETSDK1082) -->
-    <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.Web" Version="11.0.1" />
 
     <!-- Blazor Hybrid en la app de escritorio: trae el BlazorWebView
-         de WPF y el runtime embebido; versión 10.0.120 de la línea 10.0.12
+         de WPF y el runtime embebido; versión 11.0.20 de la línea 11.0.2
          (este paquete versiona por minor, no por patch como el resto) -->
-    <PackageVersion Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="10.0.120" />
+    <PackageVersion Include="Microsoft.AspNetCore.Components.WebView.Wpf" Version="11.0.20" />
 
     <!-- Icono de bandeja del sistema (la esquina inferior derecha de Windows):
          el clásico Hardcodet lleva sin publicar desde 2013, y este es su
@@ -46,16 +48,18 @@
 
   <ItemGroup>
     <!-- ══════════════ Logging (Serilog en servidor, terminal y Blazor) ══════════════ -->
-    <!-- Núcleo: el servidor lo trae con Serilog.AspNetCore; terminal y Blazor lo usan directo -->
-    <PackageVersion Include="Serilog" Version="4.3.0" />
+    <!-- Núcleo: el servidor lo trae con Serilog.AspNetCore; terminal y Blazor lo usan directo
+         (4.4.2: lo que exige Serilog.Extensions.Logging 11.0.1, evita NU1605) -->
+    <PackageVersion Include="Serilog" Version="4.4.2" />
 
-    <!-- Logging estructurado del servidor (estilo Tienda): consola + fichero de errores con rolling -->
-    <PackageVersion Include="Serilog.AspNetCore" Version="10.0.0" />
-    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <!-- Logging estructurado del servidor (estilo Tienda): consola + fichero de errores con rolling
+         (Sinks.Console 6.1.2: lo que exige Serilog.AspNetCore 11.0.1, evita NU1605) -->
+    <PackageVersion Include="Serilog.AspNetCore" Version="11.0.1" />
+    <PackageVersion Include="Serilog.Sinks.Console" Version="6.1.2" />
     <PackageVersion Include="Serilog.Sinks.File" Version="7.0.0" />
 
     <!-- Puente ILogger<T> → Serilog (AddSerilog en el cliente Blazor; el servidor ya lo incluye en AspNetCore) -->
-    <PackageVersion Include="Serilog.Extensions.Logging" Version="10.0.0" />
+    <PackageVersion Include="Serilog.Extensions.Logging" Version="11.0.1" />
 
     <!-- Sink del navegador (Blazor WASM): escribe en la consola del navegador vía JS;
          WriteTo.Console no funciona en WASM (no hay terminal que detectar) -->
@@ -64,20 +68,20 @@
 
   <ItemGroup>
     <!-- ══════════════ Persistencia (Fase 2: SQLite + EF Core) ══════════════ -->
-    <!-- EF Core alineado en 10.0.13 con la línea de ASP.NET Core/SignalR del proyecto
-         (la Tienda usa 10.0.12; aquí se sube al mismo parche 10.0.13 por coherencia) -->
+    <!-- EF Core alineado en 11.0.1 con la línea de ASP.NET Core/SignalR del proyecto
+         (mismo parche que el resto de paquetes de plataforma de .NET 11) -->
 
     <!-- Núcleo del ORM: DbContext, DbSets y el proveedor relacional -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
 
     <!-- Proveedor SQLite: la base de datos embebida en un solo fichero, sin servidor.
          Trae dos transitivos que conviene conocer: Microsoft.Data.Sqlite.Core (el
          gestor de conexión) y SQLitePCLRaw.bundle_e_sqlite3 (el MOTOR nativo de SQLite) -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.13" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" />
 
     <!-- Herramientas de diseño (dotnet ef migrations add...). SOLO desarrollo:
          PrivateAssets evita que se empaquete junto con el proyecto -->
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.13">
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="11.0.1">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageVersion>

@@ -1,6 +1,7 @@
 using AngleSharp.Dom;
 using AulaChatNet.Client.Blazor.Components.Shared;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using Bunit;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,7 +65,7 @@ public class ListaCanalesTests : BunitContext {
         // Arrange
         _store.CanalActual.OnNext("#general");
         _store.Mock.Setup(s => s.CambiarCanalAsync(It.IsAny<string>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(true);
         IRenderedComponent<ListaCanales> cut = Render<ListaCanales>();
 
         // Act
@@ -79,7 +80,7 @@ public class ListaCanalesTests : BunitContext {
         // Arrange: ya estás en #general, no hay que re-enviar el alta
         _store.CanalActual.OnNext("#general");
         _store.Mock.Setup(s => s.CambiarCanalAsync(It.IsAny<string>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(true);
         IRenderedComponent<ListaCanales> cut = Render<ListaCanales>();
 
         // Act
@@ -95,7 +96,7 @@ public class ListaCanalesTests : BunitContext {
         // Arrange: la píldora es válida, pero la conexión está caída
         _store.CanalActual.OnNext("#general");
         _store.Mock.Setup(s => s.CambiarCanalAsync("#daw"))
-            .ReturnsAsync("Sin conexión con el servidor");
+            .ReturnsAsync(new ConnectionError("Sin conexión con el servidor"));
         IRenderedComponent<ListaCanales> cut = Render<ListaCanales>();
 
         // Act

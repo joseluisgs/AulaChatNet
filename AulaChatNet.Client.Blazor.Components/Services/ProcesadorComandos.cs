@@ -2,7 +2,9 @@ using AulaChatNet.Client.Blazor.Components.State;
 using AulaChatNet.Shared.Comandos;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
+using AulaChatNet.Shared.Results;
 
 namespace AulaChatNet.Client.Blazor.Components.Services;
 
@@ -44,25 +46,30 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
                     break;
                 }
 
-                string? errorCanal = await store.CambiarCanalAsync(nombreCanal);
+                var resultadoCanal = await store.CambiarCanalAsync(nombreCanal);
 
                 // Si tuvo éxito no se avisa nada: el historial del nuevo
                 // canal llega por evento y cambia la vista solo
-                if (errorCanal is not null) {
-                    store.Aviso(errorCanal);
+                if (resultadoCanal is DomainError errorCanal) {
+                    store.Aviso(errorCanal.Message);
                 }
 
                 break;
 
             case Comando.Nick { Nombre: var nombreNick }:
-                string? errorNick = config.ValidarUsuario(nombreNick.Trim()) is { } fallo
-                    ? fallo
+                // Misma separación que en el servidor: primero la FORMA del
+                // nombre (local) y después la UNICIDAD (servidor). El fallo
+                // local se eleva a la MISMA hoja que usaría el servidor, así
+                // que el aviso sale por el mismo camino en los dos casos
+                string? errorLocalNick = config.ValidarUsuario(nombreNick.Trim());
+                var resultadoNick = errorLocalNick is not null
+                    ? new ValidationError(errorLocalNick)
                     : await store.CambiarNickAsync(nombreNick.Trim());
 
                 // El aviso "X ahora se llama Y" lo pinta el servidor por el
                 // flujo normal; aquí solo salen los ERRORES
-                if (errorNick is not null) {
-                    store.Aviso(errorNick);
+                if (resultadoNick is DomainError errorNick) {
+                    store.Aviso(errorNick.Message);
                 }
 
                 break;
@@ -75,22 +82,22 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
                 // El eco del propio mensaje vuelve por evento (privado
                 // recibido) y lo pinta la vista junto al resto: aquí solo
                 // se traducen los ERRORES, igual que en el resto de comandos
-                string? errorPrivado = await store.EnviarPrivadoAsync(
+                var resultadoPrivado = await store.EnviarPrivadoAsync(
                     destinatario.Trim(), textoPrivado.Trim());
 
-                if (errorPrivado is not null) {
-                    store.Aviso(errorPrivado);
+                if (resultadoPrivado is DomainError errorPrivado) {
+                    store.Aviso(errorPrivado.Message);
                 }
 
                 break;
 
             case Comando.Reaccion { Emoji: var emoji }:
-                string? errorReaccion = await ReaccionarAsync(emoji);
+                var resultadoReaccion = await ReaccionarAsync(emoji);
 
                 // Sin error no se dice nada: el chip aparece solo cuando el
                 // servidor difunde el estado del mensaje
-                if (errorReaccion is not null) {
-                    store.Aviso(errorReaccion);
+                if (resultadoReaccion is DomainError errorReaccion) {
+                    store.Aviso(errorReaccion.Message);
                 }
 
                 break;
@@ -98,10 +105,10 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
             case Comando.Editar { Texto: var textoEdicion }:
                 // El eco vuelve por MENSAJE EDITADO (la fila se repinta con
                 // el texto nuevo y su marca): aquí solo salen los ERRORES
-                string? errorEdicion = await EditarUltimoPropioAsync(textoEdicion);
+                var resultadoEdicion = await EditarUltimoPropioAsync(textoEdicion);
 
-                if (errorEdicion is not null) {
-                    store.Aviso(errorEdicion);
+                if (resultadoEdicion is DomainError errorEdicion) {
+                    store.Aviso(errorEdicion.Message);
                 }
 
                 break;
@@ -109,10 +116,10 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
             case Comando.Borrar:
                 // El eco vuelve por MENSAJE BORRADO (la fila desaparece):
                 // mismos criterios que editar, con el Id como única pista
-                string? errorBorrado = await BorrarUltimoPropioAsync();
+                var resultadoBorrado = await BorrarUltimoPropioAsync();
 
-                if (errorBorrado is not null) {
-                    store.Aviso(errorBorrado);
+                if (resultadoBorrado is DomainError errorBorrado) {
+                    store.Aviso(errorBorrado.Message);
                 }
 
                 break;
@@ -156,19 +163,23 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
     ///     de la red llega lo que quiera.
     /// </summary>
     /// <param name="emoji">Emoji escrito por el usuario.</param>
-    /// <returns>null si el alterna salió bien; el error, si no.</returns>
-    private async Task<string?> ReaccionarAsync(string emoji) {
+    /// <returns>
+    ///     <c>true</c> si el alterna salió bien; la hoja que explica el motivo
+    ///     si no (<see cref="ValidationError" /> para un emoji fuera de la
+    ///     lista y <see cref="NotFoundError" /> si no hay mensajes).
+    /// </returns>
+    private async Task<Result<bool, DomainError>> ReaccionarAsync(string emoji) {
         string? canonico = EmojisReaccion.Canonico(emoji);
 
         if (canonico is null) {
-            return $"Emoji no admitido. Usa: {EmojisReaccion.ListaLegible}";
+            return new ValidationError($"Emoji no admitido. Usa: {EmojisReaccion.ListaLegible}");
         }
 
         // Solo mensajes de PERSONA: a los avisos de sistema no se les reacciona
         MensajeDto? ultimo = store.VistaMensajes.LastOrDefault(m => m.Tipo == TipoMensaje.Normal);
 
         if (ultimo is null) {
-            return "No hay mensajes que reaccionar en este canal.";
+            return new NotFoundError("No hay mensajes que reaccionar en este canal.");
         }
 
         return await store.ReaccionarAsync(ultimo.Id, canonico);
@@ -181,12 +192,15 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
     ///     a validar la propiedad y el texto: aquí solo se elige QUÉ mensaje.
     /// </summary>
     /// <param name="texto">Nuevo texto escrito por el usuario.</param>
-    /// <returns>null si la edición salió bien; el error, si no.</returns>
-    private async Task<string?> EditarUltimoPropioAsync(string texto) {
+    /// <returns>
+    ///     <c>true</c> si la edición salió bien; <see cref="NotFoundError" />
+    ///     si todavía no has escrito nada, o la hoja del servidor si no.
+    /// </returns>
+    private async Task<Result<bool, DomainError>> EditarUltimoPropioAsync(string texto) {
         MensajeDto? mio = UltimoMensajePropio();
 
         if (mio is null) {
-            return "No hay ningún mensaje tuyo que editar en este canal.";
+            return new NotFoundError("No hay ningún mensaje tuyo que editar en este canal.");
         }
 
         return await store.EditarMensajeAsync(mio.Id, texto);
@@ -198,12 +212,15 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
     ///     propósito: el gesto ya es explícito (los botones 🗑️ de la web sí
     ///     confirman, porque allí el ratón tropieza con más facilidad).
     /// </summary>
-    /// <returns>null si el borrado salió bien; el error, si no.</returns>
-    private async Task<string?> BorrarUltimoPropioAsync() {
+    /// <returns>
+    ///     <c>true</c> si el borrado salió bien; <see cref="NotFoundError" />
+    ///     si todavía no has escrito nada, o la hoja del servidor si no.
+    /// </returns>
+    private async Task<Result<bool, DomainError>> BorrarUltimoPropioAsync() {
         MensajeDto? mio = UltimoMensajePropio();
 
         if (mio is null) {
-            return "No hay ningún mensaje tuyo que borrar en este canal.";
+            return new NotFoundError("No hay ningún mensaje tuyo que borrar en este canal.");
         }
 
         return await store.BorrarMensajeAsync(mio.Id);
@@ -315,11 +332,13 @@ public class ProcesadorComandos(IChatStore store, ChatConfig config, ISesionStor
     /// </summary>
     private async Task<string> CrearTextoReconectarAsync() {
         if (store.EstadoValor == EstadoConexion.Desconectado) {
-            string? error = await store.ReconectarAsync();
+            var resultado = await store.ReconectarAsync();
 
-            return error is null
-                ? "● Reconectado: sesión recuperada."
-                : error;
+            // Éxito → frase de éxito; error → el mensaje de la hoja (el TIPO
+            // ya hizo su trabajo antes: aquí solo se pinta)
+            return resultado is DomainError fallo
+                ? fallo.Message
+                : "● Reconectado: sesión recuperada.";
         }
 
         if (store.EstadoValor == EstadoConexion.Conectado) {
