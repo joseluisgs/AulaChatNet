@@ -6,6 +6,8 @@ using AulaChatNet.Client.Blazor.Components.Shared;
 using AulaChatNet.Client.Blazor.Components.State;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using Bunit;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -125,7 +127,7 @@ public class PanelEntradaTests : BunitContext {
     public void EntrarCorrecto_ConectaYGuardaLaSesion() {
         // Arrange
         _store.Mock.Setup(s => s.ConectarAsync("Ana", "#general"))
-            .ReturnsAsync(new ResultadoConexion(null, true));
+            .ReturnsAsync(true);
         IRenderedComponent<PanelEntrada> cut = Render<PanelEntrada>();
         cut.Find("input#nick").Input("Ana");
 
@@ -142,7 +144,7 @@ public class PanelEntradaTests : BunitContext {
     public void RechazoDelServidor_MuestraElErrorYOfreceCorregirElNick() {
         // Arrange: el servidor respondió y dice que el nombre está en uso
         _store.Mock.Setup(s => s.ConectarAsync("Ana", "#general"))
-            .ReturnsAsync(new ResultadoConexion("Ese nombre de usuario ya está en uso, elige otro", true));
+            .ReturnsAsync(new ConflictError("Ese nombre de usuario ya está en uso, elige otro"));
         IRenderedComponent<PanelEntrada> cut = Render<PanelEntrada>();
         cut.Find("input#nick").Input("Ana");
 
@@ -160,7 +162,7 @@ public class PanelEntradaTests : BunitContext {
         // Arrange: el servidor ni se pudo alcanzar (el caso de la terminal
         // en el que NO hay que volver a preguntar el nick)
         _store.Mock.Setup(s => s.ConectarAsync("Ana", "#general"))
-            .ReturnsAsync(new ResultadoConexion("No se pudo conectar con el servidor: no hay red.", false));
+            .ReturnsAsync(new ConnectionError("No se pudo conectar con el servidor: no hay red."));
         IRenderedComponent<PanelEntrada> cut = Render<PanelEntrada>();
         cut.Find("input#nick").Input("Ana");
 

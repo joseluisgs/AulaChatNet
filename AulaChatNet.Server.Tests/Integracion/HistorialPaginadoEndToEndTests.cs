@@ -3,6 +3,8 @@ using AulaChatNet.Server.Persistencia;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -122,9 +124,9 @@ public class HistorialPaginadoEndToEndTests {
 
     /// <summary>Registra a un cliente en un canal y falla el test si el alta sale mal.</summary>
     private static async Task RegistrarAsync(HubConnection cliente, string usuario, string canal) {
-        string? error = await cliente.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await cliente.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, usuario, canal);
 
-        error.Should().BeNull("el alta de {0} debe salir bien", usuario);
+        (resultado is DomainError).Should().BeFalse("el alta de {0} debe salir bien", usuario);
     }
 
     /// <summary>
@@ -161,8 +163,8 @@ public class HistorialPaginadoEndToEndTests {
         await RegistrarAsync(ana, "Ana", "#general");
 
         for (int i = 1; i <= 12; i++) {
-            string? error = await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, $"mensaje {i:D2}");
-            error.Should().BeNull("el mensaje {0} debe salir bien", i);
+            Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, $"mensaje {i:D2}");
+            (resultado is DomainError).Should().BeFalse("el mensaje {0} debe salir bien", i);
             await Task.Delay(20);
         }
 
@@ -234,7 +236,7 @@ public class HistorialPaginadoEndToEndTests {
         await RegistrarAsync(ana, "Ana", "#general");
 
         for (int i = 1; i <= 4; i++) {
-            await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, $"mensaje {i:D2}");
+            await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, $"mensaje {i:D2}");
             await Task.Delay(20);
         }
 

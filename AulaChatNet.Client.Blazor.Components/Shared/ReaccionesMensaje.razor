@@ -83,10 +83,10 @@
     private async Task AlternarAsync(string emoji) {
         _selectorAbierto = false;
 
-        var error = await Store.ReaccionarAsync(IdMensaje, emoji);
+        var resultado = await Store.ReaccionarAsync(IdMensaje, emoji);
 
-        if (error is not null)
-            Store.Aviso(error);
+        if (resultado is DomainError error)
+            Store.Aviso(error.Message);
     }
 
 }

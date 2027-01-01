@@ -99,8 +99,11 @@
 
     /// <summary>Reintenta a mano cuando la reconexión automática ya se rindió.</summary>
     private async Task ReconectarAsync() {
-        // Devuelve null si entró; el error (traducido a palabras de usuario) si no
-        _error = await Store.ReconectarAsync();
+        var resultado = await Store.ReconectarAsync();
+
+        // null si entró; el mensaje del error tipado si no (el TIPO viajó
+        // intacto hasta aquí, pero la barra solo tiene hueco para el texto)
+        _error = resultado is DomainError fallo ? fallo.Message : null;
     }
 
     /// <summary>Cierra la sesión de forma ordenada: vuelve al panel de entrada.</summary>

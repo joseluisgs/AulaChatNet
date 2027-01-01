@@ -194,10 +194,10 @@ else {
         _editando = false;
         _errorEdicion = null;
 
-        var error = await Store.EditarMensajeAsync(Mensaje.Id, texto);
+        var resultado = await Store.EditarMensajeAsync(Mensaje.Id, texto);
 
-        if (error is not null)
-            Store.Aviso(error);
+        if (resultado is DomainError error)
+            Store.Aviso(error.Message);
     }
 
     /// <summary>Cierra el editor sin guardar (Escape y pérdida del foco).</summary>
@@ -227,10 +227,10 @@ else {
     private async Task BorrarAsync() {
         _confirmandoBorrar = false;
 
-        var error = await Store.BorrarMensajeAsync(Mensaje.Id);
+        var resultado = await Store.BorrarMensajeAsync(Mensaje.Id);
 
-        if (error is not null)
-            Store.Aviso(error);
+        if (resultado is DomainError error)
+            Store.Aviso(error.Message);
     }
 
     /// <summary>Tras repintar, pone el foco en el editor recién abierto.</summary>

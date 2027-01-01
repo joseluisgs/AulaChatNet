@@ -166,12 +166,12 @@
             return;
         }
 
-        var error = await Store.EnviarAsync(texto);
+        var resultado = await Store.EnviarAsync(texto);
 
-        if (error is not null) {
+        if (resultado is DomainError falloEnvio) {
             // Error de CONEXIÓN → al flujo de mensajes (no es un problema
             // del campo: el campo está perfecto)
-            Store.Aviso(error);
+            Store.Aviso(falloEnvio.Message);
             return;
         }
 

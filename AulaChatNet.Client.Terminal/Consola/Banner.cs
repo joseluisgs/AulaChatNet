@@ -20,7 +20,7 @@ public static class Banner {
                 .Color(TemaDiscord.Blurple));
 
         AnsiConsole.MarkupLine(
-            "[grey]Chat en tiempo real para el aula · .NET 10 + SignalR + Rx[/]");
+            "[grey]Chat en tiempo real para el aula · .NET 11 + SignalR + Rx[/]");
         AnsiConsole.WriteLine();
     }
 }

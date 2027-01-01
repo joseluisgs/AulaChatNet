@@ -3,6 +3,7 @@ using AulaChatNet.Client.Blazor.Components.State;
 using AulaChatNet.Shared.Comandos;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using AulaChatNet.Shared.Helpers;
 using Moq;
 
@@ -106,7 +107,7 @@ public class ProcesadorComandosTests {
     public async Task CanalValidoConErrorDeLaStore_AvisaElError() {
         // Arrange: la store traduce la caída de conexión a un mensaje
         _store.Mock.Setup(s => s.CambiarCanalAsync("daw"))
-            .ReturnsAsync("Sin conexión con el servidor");
+            .ReturnsAsync(new ConnectionError("Sin conexión con el servidor"));
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Canal("daw"));
@@ -200,7 +201,7 @@ public class ProcesadorComandosTests {
     public async Task Privado_LlamaAlStoreConElDestinatarioYElTexto() {
         // Arrange
         _store.Mock.Setup(s => s.EnviarPrivadoAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(true);
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Privado("Ana", "¿nos vemos?"));
@@ -213,7 +214,7 @@ public class ProcesadorComandosTests {
     public async Task PrivadoCorrecto_NoAvisaNada_NadieQuiereUnMensajeDeConfirmacion() {
         // Arrange: el eco del privado llega por evento y lo pinta la vista
         _store.Mock.Setup(s => s.EnviarPrivadoAsync(It.IsAny<string>(), It.IsAny<string>()))
-            .ReturnsAsync((string?)null);
+            .ReturnsAsync(true);
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Privado("Ana", "hola"));
@@ -226,7 +227,7 @@ public class ProcesadorComandosTests {
     public async Task PrivadoConError_DevuelveElAvisoAlFlujo() {
         // Arrange: el servidor no encuentra a nadie con ese nombre
         _store.Mock.Setup(s => s.EnviarPrivadoAsync("Maria", It.IsAny<string>()))
-            .ReturnsAsync("No hay nadie llamado Maria conectado en tu canal");
+            .ReturnsAsync(new NotFoundError("No hay nadie llamado Maria conectado en tu canal"));
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Privado("Maria", "hola"));
@@ -239,7 +240,7 @@ public class ProcesadorComandosTests {
     public async Task ReconectarDesconectado_VuelveAEntrarYAvisa() {
         // Arrange: fuera (la reconexión automática ya se rindió)
         _store.Estado.OnNext(EstadoConexion.Desconectado);
-        _store.Mock.Setup(s => s.ReconectarAsync()).ReturnsAsync((string?)null);
+        _store.Mock.Setup(s => s.ReconectarAsync()).ReturnsAsync(true);
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Reconectar());
@@ -439,7 +440,7 @@ public class ProcesadorComandosTests {
         _store.Mensajes.OnNext(
             [new MensajeDto(Guid.NewGuid(), "Ana", "Hola", DateTime.UtcNow, TipoMensaje.Normal)]);
         _store.Mock.Setup(s => s.ReaccionarAsync(It.IsAny<Guid>(), It.IsAny<string>()))
-            .ReturnsAsync("Ese mensaje ya no está en el canal");
+            .ReturnsAsync(new NotFoundError("Ese mensaje ya no está en el canal"));
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Reaccion("👍"));
@@ -493,7 +494,7 @@ public class ProcesadorComandosTests {
         _store.Mensajes.OnNext(
             [new MensajeDto(Guid.NewGuid(), "Ana", "Hola", DateTime.UtcNow, TipoMensaje.Normal)]);
         _store.Mock.Setup(s => s.EditarMensajeAsync(It.IsAny<Guid>(), It.IsAny<string>()))
-            .ReturnsAsync("Ese mensaje ya no está en el canal");
+            .ReturnsAsync(new NotFoundError("Ese mensaje ya no está en el canal"));
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Editar("Corrijo una cosa"));
@@ -545,7 +546,7 @@ public class ProcesadorComandosTests {
         _store.Mensajes.OnNext(
             [new MensajeDto(Guid.NewGuid(), "Ana", "Hola", DateTime.UtcNow, TipoMensaje.Normal)]);
         _store.Mock.Setup(s => s.BorrarMensajeAsync(It.IsAny<Guid>()))
-            .ReturnsAsync("Solo puedes modificar tus propios mensajes");
+            .ReturnsAsync(new BusinessRuleError("Solo puedes modificar tus propios mensajes"));
 
         // Act
         await _procesador.EjecutarAsync(new Comando.Borrar());

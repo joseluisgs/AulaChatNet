@@ -2,6 +2,8 @@ using AulaChatNet.Server.Infrastructures;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -79,9 +81,9 @@ public class MencionesEndToEndTests {
 
     /// <summary>Registra a un cliente en un canal y falla el test si el alta sale mal.</summary>
     private static async Task RegistrarAsync(HubConnection cliente, string usuario, string canal) {
-        string? error = await cliente.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await cliente.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, usuario, canal);
 
-        error.Should().BeNull("el alta de {0} debe salir bien", usuario);
+        (resultado is DomainError).Should().BeFalse("el alta de {0} debe salir bien", usuario);
     }
 
     [Test]
@@ -111,12 +113,12 @@ public class MencionesEndToEndTests {
         await RegistrarAsync(marta, "Marta", "#smr");
 
         // Act: Luis menciona a Ana en su canal
-        string? error = await luis.InvokeAsync<string?>(
+        Result<bool, DomainError> resultado = await luis.InvokeAsync<Result<bool, DomainError>>(
             ChatHubMetodos.Enviar, "@Ana ¿me pasas el ejercicio 3?");
 
         // Assert: el mensaje salió bien — la mención no lo convierte en otra
         // cosa, solo añade un aviso aparte
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
 
         // ...y el AVISO viajó por la red hasta Ana, con su emisor y su canal
         MencionDto mencion = await avisoDeAna.Task.WaitAsync(Espera);

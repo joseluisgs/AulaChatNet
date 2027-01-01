@@ -56,12 +56,12 @@
         if (EsActual(canal))
             return;
 
-        var error = await Store.CambiarCanalAsync(canal);
+        var resultado = await Store.CambiarCanalAsync(canal);
 
         // Convención del proyecto: los fallos de conexión NO se esconden ni se
         // pegan en la píldora — van al flujo de mensajes como aviso de sistema
-        if (error is not null)
-            Store.Aviso(error);
+        if (resultado is DomainError error)
+            Store.Aviso(error.Message);
     }
 
     /// <summary>Libera las suscripciones cuando el componente se destruye.</summary>

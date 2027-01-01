@@ -1,5 +1,6 @@
 using AulaChatNet.Client.Blazor.Components.Shared;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
 using Bunit;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
@@ -78,7 +79,7 @@ public class BarraConexionTests : BunitContext {
         // Arrange: la reconexión manual devuelve un error ya traducido
         _store.Estado.OnNext(EstadoConexion.Desconectado);
         _store.Mock.Setup(s => s.ReconectarAsync())
-            .ReturnsAsync("No se pudo reconectar: no hay red.");
+            .ReturnsAsync(new ConnectionError("No se pudo reconectar: no hay red."));
         IRenderedComponent<BarraConexion> cut = Render<BarraConexion>();
 
         // Act

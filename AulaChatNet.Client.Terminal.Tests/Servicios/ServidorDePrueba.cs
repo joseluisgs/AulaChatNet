@@ -1,5 +1,7 @@
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.SignalR;
@@ -47,12 +49,18 @@ public sealed class ServidorDePrueba : IAsyncDisposable {
     public string Url => _app.Urls.First();
 
     /// <summary>Lo que el hub de pruebas devolverá al editar (null = éxito).</summary>
+    /// <remarks>
+    ///     Sigue siendo un <c>string?</c> de cara al TEST, que solo prepara el
+    ///     texto: es el hub de mentira quien lo eleva a <c>BusinessRuleError</c>
+    ///     al devolverlo, con el mismo patrón que el hub real.
+    /// </remarks>
     public string? RespuestaEdicion {
         get => _estado.RespuestaEdicion;
         set => _estado.RespuestaEdicion = value;
     }
 
     /// <summary>Lo que el hub de pruebas devolverá al borrar (null = éxito).</summary>
+    /// <remarks>Mismo trato que <see cref="RespuestaEdicion" />.</remarks>
     public string? RespuestaBorrado {
         get => _estado.RespuestaBorrado;
         set => _estado.RespuestaBorrado = value;
@@ -154,9 +162,13 @@ public sealed class ServidorDePrueba : IAsyncDisposable {
         /// <summary>Mismo nombre y firma que el hub real: siempre rechaza.</summary>
         /// <param name="usuario">Nick que intenta entrar.</param>
         /// <param name="canal">Canal al que intenta entrar.</param>
-        /// <returns>El mensaje de rechazo, como lo devolvería el servidor real.</returns>
-        public Task<string?> ConnectAsync(string usuario, string canal) {
-            return Task.FromResult<string?>($"Ya hay un {usuario} en {canal}");
+        /// <returns>
+        ///     Un <see cref="ConflictError" /> con el motivo, como lo devolvería
+        ///     el servidor real cuando el nick ya está en uso.
+        /// </returns>
+        public Task<Result<bool, DomainError>> ConnectAsync(string usuario, string canal) {
+            return Task.FromResult<Result<bool, DomainError>>(
+                new ConflictError($"Ya hay un {usuario} en {canal}"));
         }
     }
 
@@ -171,30 +183,42 @@ public sealed class ServidorDePrueba : IAsyncDisposable {
         /// <summary>Alta aceptada: apunta el canal y entra en su grupo.</summary>
         /// <param name="usuario">Nick del cliente (aquí se acepta siempre).</param>
         /// <param name="canal">Canal al que se da de alta.</param>
-        /// <returns>null, que en el contrato real significa "todo correcto".</returns>
+        /// <returns><c>true</c>, que en el contrato real significa "todo correcto".</returns>
         [HubMethodName(ChatHubMetodos.Conectar)]
-        public async Task<string?> ConnectAsync(string usuario, string canal) {
+        public async Task<Result<bool, DomainError>> ConnectAsync(string usuario, string canal) {
             estado.UltimoCanal = canal;
             await Groups.AddToGroupAsync(Context.ConnectionId, canal);
 
-            return null;
+            return true;
         }
 
         /// <summary>Mismo nombre que el hub real: devuelve lo que el test haya preparado.</summary>
         /// <param name="idMensaje">Mensaje que el cliente quiere editar.</param>
         /// <param name="texto">Texto nuevo.</param>
-        /// <returns>null si el test no preparó rechazo; su mensaje si lo hizo.</returns>
+        /// <returns>
+        ///     <c>true</c> si el test no preparó rechazo; un
+        ///     <see cref="BusinessRuleError" /> con su mensaje si lo hizo.
+        /// </returns>
         [HubMethodName(ChatHubMetodos.Editar)]
-        public Task<string?> EditarMensajeAsync(Guid idMensaje, string texto) {
-            return Task.FromResult(estado.RespuestaEdicion);
+        public Task<Result<bool, DomainError>> EditarMensajeAsync(Guid idMensaje, string texto) {
+            return Task.FromResult<Result<bool, DomainError>>(
+                estado.RespuestaEdicion is null
+                    ? true
+                    : new BusinessRuleError(estado.RespuestaEdicion));
         }
 
         /// <summary>Mismo nombre que el hub real: devuelve lo que el test haya preparado.</summary>
         /// <param name="idMensaje">Mensaje que el cliente quiere borrar.</param>
-        /// <returns>null si el test no preparó rechazo; su mensaje si lo hizo.</returns>
+        /// <returns>
+        ///     <c>true</c> si el test no preparó rechazo; un
+        ///     <see cref="BusinessRuleError" /> con su mensaje si lo hizo.
+        /// </returns>
         [HubMethodName(ChatHubMetodos.Borrar)]
-        public Task<string?> BorrarMensajeAsync(Guid idMensaje) {
-            return Task.FromResult(estado.RespuestaBorrado);
+        public Task<Result<bool, DomainError>> BorrarMensajeAsync(Guid idMensaje) {
+            return Task.FromResult<Result<bool, DomainError>>(
+                estado.RespuestaBorrado is null
+                    ? true
+                    : new BusinessRuleError(estado.RespuestaBorrado));
         }
     }
 }

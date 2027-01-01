@@ -2,6 +2,8 @@ using AulaChatNet.Server.Infrastructures;
 using AulaChatNet.Shared.Configuracion;
 using AulaChatNet.Shared.Constantes;
 using AulaChatNet.Shared.Dtos;
+using AulaChatNet.Shared.Errors;
+using AulaChatNet.Shared.Results;
 using FluentAssertions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -91,10 +93,10 @@ public class ReaccionesEndToEndTests {
     /// <param name="usuario">Nombre con el que se registra.</param>
     /// <param name="canal">Canal de entrada.</param>
     private static async Task RegistrarAsync(HubConnection cliente, string usuario, string canal) {
-        string? error = await cliente.InvokeAsync<string?>(ChatHubMetodos.Conectar, usuario, canal);
+        Result<bool, DomainError> resultado = await cliente.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Conectar, usuario, canal);
 
         // Si el alta falla, el resto del test no significa nada: parar aquí
-        error.Should().BeNull("el alta de {0} debe salir bien", usuario);
+        (resultado is DomainError).Should().BeFalse("el alta de {0} debe salir bien", usuario);
     }
 
     /// <summary>
@@ -159,7 +161,7 @@ public class ReaccionesEndToEndTests {
         HubConnection marta = await ConectarLimpioAsync("Marta", "#smr");
 
         Task<MensajeDto> proximo = ProximoMensajeNormalQueLlegue(ana);
-        await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, "¿Alguien ha entendido el ejercicio 3?");
+        await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, "¿Alguien ha entendido el ejercicio 3?");
         MensajeDto mensaje = await proximo;
 
         Task<ReaccionesMensajeDto> llegaAAna = PrimerEstadoQueLlegue(ana);
@@ -167,11 +169,11 @@ public class ReaccionesEndToEndTests {
         Task<ReaccionesMensajeDto> llegaAMarta = PrimerEstadoQueLlegue(marta);
 
         // Act: la reacción viaja por la red de verdad
-        string? error = await ana.InvokeAsync<string?>(ChatHubMetodos.Reaccionar, mensaje.Id, "👍");
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Reaccionar, mensaje.Id, "👍");
 
         // Assert: el emisor también se entera (a diferencia de la señal de
         // escritura, aquí su chip es noticia para todos, él incluido)
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         ReaccionesMensajeDto mio = await llegaAAna;
         mio.IdMensaje.Should().Be(mensaje.Id);
         mio.Reacciones.Should().ContainSingle();
@@ -192,20 +194,20 @@ public class ReaccionesEndToEndTests {
         (HubConnection ana, _) = await EntrarAsync("Ana", "#general");
 
         Task<MensajeDto> proximo = ProximoMensajeNormalQueLlegue(ana);
-        await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, "Buenas a todos");
+        await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, "Buenas a todos");
         MensajeDto mensaje = await proximo;
 
         Task<ReaccionesMensajeDto> primera = PrimerEstadoQueLlegue(ana);
-        await ana.InvokeAsync<string?>(ChatHubMetodos.Reaccionar, mensaje.Id, "👍");
+        await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Reaccionar, mensaje.Id, "👍");
         (await primera).Reacciones.Should().ContainSingle();
 
         // Act: el mismo gesto otra vez lo quita
         Task<ReaccionesMensajeDto> segunda = PrimerEstadoQueLlegue(ana);
-        string? error = await ana.InvokeAsync<string?>(ChatHubMetodos.Reaccionar, mensaje.Id, "👍");
+        Result<bool, DomainError> resultado = await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Reaccionar, mensaje.Id, "👍");
 
         // Assert: la lista llega vacía, que es como el cliente sabe que
         // debe borrar la fila entera
-        error.Should().BeNull();
+        (resultado is DomainError).Should().BeFalse("se esperaba éxito");
         ReaccionesMensajeDto estado = await segunda;
         estado.IdMensaje.Should().Be(mensaje.Id);
         estado.Reacciones.Should().BeEmpty();
@@ -217,9 +219,9 @@ public class ReaccionesEndToEndTests {
         (HubConnection ana, _) = await EntrarAsync("Ana", "#general");
 
         Task<MensajeDto> proximo = ProximoMensajeNormalQueLlegue(ana);
-        await ana.InvokeAsync<string?>(ChatHubMetodos.Enviar, "¿Nos vemos el jueves?");
+        await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Enviar, "¿Nos vemos el jueves?");
         MensajeDto mensaje = await proximo;
-        await ana.InvokeAsync<string?>(ChatHubMetodos.Reaccionar, mensaje.Id, "😂");
+        await ana.InvokeAsync<Result<bool, DomainError>>(ChatHubMetodos.Reaccionar, mensaje.Id, "😂");
 
         // Act: Luis se suscribe PRIMERO y se registra DESPUÉS — el snapshot
         // llega durante el registro, como evento a Clients.Caller
