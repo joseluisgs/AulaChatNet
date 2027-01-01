@@ -239,7 +239,14 @@ else {
             return;
 
         _focoPendiente = false;
-        await JS.InvokeVoidAsync("aulachat.enfocar", IdEditor);
+
+        // BL0016 (.NET 11): el foco en el editor recién abierto es comodidad;
+        // si el navegador ya no está, el editor queda donde esté
+        try {
+            await JS.InvokeVoidAsync("aulachat.enfocar", IdEditor);
+        } catch (JSException) {
+            // Sin navegador no hay foco que recuperar
+        }
     }
 
 }

@@ -62,3 +62,10 @@ dotnet_style_null_propagation = true:suggestion
 dotnet_style_prefer_is_null_check_over_reference_equality_method = true:suggestion
 csharp_prefer_braces = true:suggestion
 csharp_prefer_simple_default_expression = true:suggestion
+
+# Tests: BL0016 (interoperabilidad JS sin proteger) no aplica aquí. Las
+# llamadas a InvokeAsync de los tests son configuraciones de Moq: expresiones
+# que ni se ejecutan. El guardián try/catch vive en el código de producción,
+# donde el analizador sigue saltando como error (TreatWarningsAsErrors).
+[*Tests.cs]
+dotnet_diagnostic.BL0016.severity = none

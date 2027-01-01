@@ -39,9 +39,17 @@
 
             // El parpadeo se PARA SOLO al volver a mirar la pestaña (focus),
             // así que no hay estado que apagar desde aquí
-            _ = InvokeAsync(() => JS.InvokeVoidAsync(
-                "aulachat.empezarParpadeo",
-                $"💬 {mencion.Emisor} te mencionó en {mencion.Canal}"));
+            _ = InvokeAsync(async () => {
+                // BL0016 (.NET 11): la interop JS va protegida con try/catch;
+                // si el navegador ya no está, no hay pestaña que parpadear
+                try {
+                    await JS.InvokeVoidAsync(
+                        "aulachat.empezarParpadeo",
+                        $"💬 {mencion.Emisor} te mencionó en {mencion.Canal}");
+                } catch (JSException) {
+                    // Circuitos caídos y pestañas cerradas: nada que hacer
+                }
+            });
         }));
     }
 
@@ -50,7 +58,14 @@
     ///     función JS de index.html) y el contador (la store pone el badge a cero).
     /// </summary>
     private async Task MarcarVistas() {
-        await JS.InvokeVoidAsync("aulachat.terminarParpadeo");
+        // BL0016 (.NET 11): apagar el parpadeo es un detalle visual; el
+        // contador se pone a cero aunque el navegador ya no esté
+        try {
+            await JS.InvokeVoidAsync("aulachat.terminarParpadeo");
+        } catch (JSException) {
+            // Sin navegador no hay pestaña que apagar
+        }
+
         Store.MarcarMencionesVistas();
     }
 

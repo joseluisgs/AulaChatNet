@@ -18,12 +18,28 @@ public class LocalStorageService(IJSRuntime jsRuntime) : ILocalStorageService {
     /// <inheritdoc cref="ILocalStorageService.SetItemAsync{T}(string, T)" />
     public async Task SetItemAsync<T>(string key, T value) {
         string json = JsonSerializer.Serialize(value, Opciones);
-        await jsRuntime.InvokeVoidAsync("localStorage.setItem", key, json);
+
+        // BL0016 (.NET 11): la interop JS va protegida con try/catch; si el
+        // navegador ya no está (circuito caído o pestaña cerrada) no hay nada
+        // que guardar
+        try {
+            await jsRuntime.InvokeVoidAsync("localStorage.setItem", key, json);
+        } catch (JSException) {
+            // Mejor esfuerzo: la sesión no se persiste, pero nada se rompe
+        }
     }
 
     /// <inheritdoc cref="ILocalStorageService.GetItemAsync{T}(string)" />
     public async Task<T?> GetItemAsync<T>(string key) {
-        string? json = await jsRuntime.InvokeAsync<string?>("localStorage.getItem", key);
+        string? json;
+
+        // BL0016 (.NET 11): sin navegador no hay sesión que leer, y se
+        // responde "no hay nada" (mismo veredicto que un JSON ilegible)
+        try {
+            json = await jsRuntime.InvokeAsync<string?>("localStorage.getItem", key);
+        } catch (JSException) {
+            return default;
+        }
 
         if (string.IsNullOrEmpty(json)) {
             return default;
@@ -40,11 +56,22 @@ public class LocalStorageService(IJSRuntime jsRuntime) : ILocalStorageService {
 
     /// <inheritdoc cref="ILocalStorageService.RemoveItemAsync(string)" />
     public async Task RemoveItemAsync(string key) {
-        await jsRuntime.InvokeVoidAsync("localStorage.removeItem", key);
+        // BL0016 (.NET 11): si el navegador ya no está, la clave tampoco
+        // queda viva en ningún sitio
+        try {
+            await jsRuntime.InvokeVoidAsync("localStorage.removeItem", key);
+        } catch (JSException) {
+            // Nada que borrar donde ya no hay navegador
+        }
     }
 
     /// <inheritdoc cref="ILocalStorageService.ClearAsync" />
     public async Task ClearAsync() {
-        await jsRuntime.InvokeVoidAsync("localStorage.clear");
+        // BL0016 (.NET 11): mismo guardián que arriba, para el borrado total
+        try {
+            await jsRuntime.InvokeVoidAsync("localStorage.clear");
+        } catch (JSException) {
+            // Nada que vaciar donde ya no hay navegador
+        }
     }
 }
