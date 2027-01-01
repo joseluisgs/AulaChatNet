@@ -62,18 +62,18 @@ Además el `MensajeDto` gana un flag **`Editado`**, que es el que los clientes t
 
 ## 11.3. La invocación: dos métodos con retorno
 
-El hub crece con dos métodos nuevos. Y aquí viene la diferencia clave de este punto: **devuelven texto**, no `Task` vacío.
+El hub crece con dos métodos nuevos. Y aquí viene la diferencia clave de este punto: **devuelven un resultado con retorno**, no `Task` vacío.
 
 | Método del hub | Evento que reenvía | Si todo va bien |
 |----------------|--------------------|-----------------|
-| `EditarMensajeAsync(Guid id, string? texto)` | `MensajeEditado` con el `MensajeDto` completo | devuelve `null` |
-| `BorrarMensajeAsync(Guid id)` | `MensajeBorrado` con el Id | devuelve `null` |
+| `EditarMensajeAsync(Guid id, string? texto)` | `MensajeEditado` con el `MensajeDto` completo | devuelve `true` |
+| `BorrarMensajeAsync(Guid id)` | `MensajeBorrado` con el Id | devuelve `true` |
 
-Cuando algo va mal, **devuelven el mensaje de error en español** ("Solo puedes modificar tus propios mensajes", "Ese mensaje no se puede modificar", "Ese mensaje ya no está en el canal", "No estás registrado en el canal, vuelve a conectarte") en vez de lanzar excepciones: el cliente lo enseña tal cual bajo el prompt o en la consola de la web, y el log del servidor ya se encarga del detalle para quien mire el servidor.
+Cuando algo va mal, **devuelven la hoja de error correspondiente con su mensaje en español** (`BusinessRuleError` con "Solo puedes modificar tus propios mensajes", "Ese mensaje no se puede modificar" o "No estás registrado en el canal, vuelve a conectarte"; `NotFoundError` con "Ese mensaje ya no está en el canal") en vez de lanzar excepciones: el cliente lo enseña tal cual bajo el prompt o en la consola de la web, y el log del servidor ya se encarga del detalle para quien mire el servidor.
 
-¿Y por qué no un `Result<T>` de ASP.NET (`Results.Ok(...)`)? Porque eso es de los **controllers**: al cliente le llega un código HTTP y un JSON que hay que deserializar. Un hub de SignalR responde por la **misma conexión**, así que el retorno es un simple objeto (o `null`). Usar el objeto correcto de cada tecnología es señal de que entiendes ambas.
+¿Y por qué no `Results.Ok(...)` de ASP.NET? Porque eso es de los **controllers**: al cliente le llega un código HTTP y un JSON que hay que deserializar. Un hub de SignalR responde por la **misma conexión**, así que el retorno es un objeto que viaja dentro del propio mensaje. En AulaChatNet ese objeto es nuestro `Result<bool, DomainError>` —el union type nativo de C# 15—, no el `Result` de ASP.NET: mismo nombre, otra cosa. Usar el objeto correcto de cada tecnología es señal de que entiendes ambas.
 
-> 📝 **Nota:** el evento `MensajeEditado` viaja a **todos los conectados** (el grupo del canal) porque el cambio afecta a todos. El `null` del retorno viaja solo al que invocó. Invocación ↔ broadcast: dos direcciones, dos responsabilidades.
+> 📝 **Nota:** el evento `MensajeEditado` viaja a **todos los conectados** (el grupo del canal) porque el cambio afecta a todos. El retorno (`true` o el error) viaja solo al que invocó. Invocación ↔ broadcast: dos direcciones, dos responsabilidades.
 
 ```mermaid
 sequenceDiagram
@@ -208,10 +208,10 @@ Editar y borrar se prueban en los mismos anillos que el resto del chat —parser
 | `ParserComandosTests` (Shared) | `"/editar hola"` → `Editar` con argumento; `"/e"`, `"/edit"`, `"/borrar"`, `"/del"` → atajos; sin argumento → error; `/borrar x` → error (no admite argumentos) |
 | `EditadoTextoTests` (Shared) | La marca es exactamente `(editado)` y `Descripcion` la anteponga o no según el flag |
 | `ChatStoreTests` (Servidor) | **11 tests**: editar con Id correcto, nick correcto y texto válido → `Editado=true` y `Texto` nuevo con el **mismo Id y hora**; texto vacío o solo espacios → `null`; texto largo → `null`; mensaje ajeno o de sistema → `null` (sin tocar nada); GUID inexistente → `null`; borrar → desaparece del canal; **ya no se puede editar ni borrar lo borrado**; se recalcula el bloqueo del historial |
-| `ChatHubTests` (Servidor) | La misma matriz **en el hub**: éxito → evento `MensajeEditado`/`MensajeBorrado` al grupo y retorno `null`; cada error → el mensaje de error **en español literal**; nick con mayúsculas distintas → funciona (normalización) |
+| `ChatHubTests` (Servidor) | La misma matriz **en el hub**: éxito → evento `MensajeEditado`/`MensajeBorrado` al grupo y retorno `true`; cada error → su hoja de `DomainError` con el mensaje **en español literal**; nick con mayúsculas distintas → funciona (normalización) |
 | `EditarBorrarEndToEndTests` (Servidor, E2E) | Con **Kestrel y SQLite reales**: editar conserva Id y hora y **persiste**; borrar es **definitivo** (la fila desaparece de la base de datos); mensaje ajeno → error en español; el evento llega a un segundo cliente y **no genera re-aviso de mención** |
 | `VistaChatTests` (Terminal) | El marcado añade la marca a los mensajes con `Editado=true` y **no la añade** a los demás |
-| `ClienteChatEditadoBorradoTests` (Terminal) | Con un **hub de pruebas que acepta y difunde** los eventos del contrato real: `MensajeEditado` sustituye el texto conservando Id y hora; un Id que no está en la vista no toca nada; `MensajeBorrado` quita el mensaje **y sus chips**; `EditarAsync`/`BorrarAsync` devuelven `null` al aceptar el servidor, **el texto del error en español** al rechazarlo y «Sin conexión con el servidor» si no hay servidor al otro lado |
+| `ClienteChatEditadoBorradoTests` (Terminal) | Con un **hub de pruebas que acepta y difunde** los eventos del contrato real: `MensajeEditado` sustituye el texto conservando Id y hora; un Id que no está en la vista no toca nada; `MensajeBorrado` quita el mensaje **y sus chips**; `EditarAsync`/`BorrarAsync` devuelven `true` al aceptar el servidor, **la hoja de error con su texto en español** al rechazarlo y un `ConnectionError` «Sin conexión con el servidor» si no hay servidor al otro lado |
 | `ProcesadorComandosTests` (Web) | `/editar` y `/borrar` con y sin mensajes propios; mensaje ajeno y de sistema → no se invoca el hub; texto vacío → no se invoca |
 | `MensajeItemTests` (Web) | Los botones ✏️/🗑️ **solo aparecen si el mensaje es tuyo y es Normal**; al pulsarlos se cambia a modo edición y se llama al store; **Enter guarda, Esc cancela**; **el borrado pide confirmación en línea (✔/✕) y la cancelación no invoca nada**; el texto se recorta antes de enviar |
 
@@ -221,7 +221,7 @@ Editar y borrar son las operaciones con más riesgo de un chat —tocan lo que o
 
 | Patrón o técnica | Dónde vive en AulaChatNet | La lección transferible |
 |------------------|---------------------------|-------------------------|
-| Invocación con retorno vs broadcast | `EditarMensajeAsync` devuelve `string?`; `MensajeEditado` avisa a todos | Pregunta y notificación son caminos distintos: elige el que corresponde |
+| Invocación con retorno vs broadcast | `EditarMensajeAsync` devuelve `Result<bool, DomainError>`; `MensajeEditado` avisa a todos | Pregunta y notificación son caminos distintos: elige el que corresponde |
 | Identidad inmutable | El `Id` y la hora originales se conservan al editar | Editar no crea un registro nuevo: conserva identidad y posición, como en Discord |
 | Autorización por nick normalizado | Se compara el nick de la conexión con `OrdinalIgnoreCase` | Autoriza contra la identidad registrada en la conexión, no contra parámetros |
 | Cola bajo candado | Las mutaciones, con el mismo `SemaphoreSlim` del escritor de fondo | Serializa lo que comparte recursos: el candado es el contrato de escritura |
@@ -235,7 +235,7 @@ Editar y borrar son las operaciones con más riesgo de un chat —tocan lo que o
 
 | Concepto | Idea clave | Ejemplo en AulaChatNet |
 |----------|------------|------------------------|
-| Invocación con retorno | El cliente pregunta y el hub responde con `null` (ok) o un texto de error en español | `EditarMensajeAsync(Guid, string?)` → `string?` |
+| Invocación con retorno | El cliente pregunta y el hub responde con `true` (ok) o la hoja de error con su mensaje en español | `EditarMensajeAsync(Guid, string?)` → `Result<bool, DomainError>` |
 | Evento broadcast | El cambio se reenvía al grupo del canal completo | `MensajeEditado`, `MensajeBorrado` |
 | Identidad del mensaje | `Id` inmutable + `Timestamp` original; editar no crea uno nuevo | El mensaje editado conserva su posición y hora |
 | Propiedad | Solo tus mensajes (Nick normalizado), solo tipo Normal, solo tu canal | El hub valida con el nick de la conexión |

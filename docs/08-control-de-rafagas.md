@@ -181,7 +181,7 @@ Dos razones para ese orden:
 - **Justicia:** un mensaje vacío o gigante ya se cae por validación; no debe gastar la cuota del usuario. Si la cuota viniera antes, cualquier fallo que mande basura te dejaría sin escribir
 - **Coste:** la cuota se consulta solo cuando el mensaje está a punto de costar algo (store, historial, difusión). Y el registro de conexión sigue siendo previo a todo: quien no está dado de alta ni llega a cotizar
 
-Como el hub devuelve `string?` —`null` si todo fue bien, el texto del error si no—, el aviso de ráfaga usa exactamente el mismo canal que "El mensaje no puede superar los 500 caracteres". Y ahí está el regalo de este punto para el equipo de desarrollo: **los clientes ya saben mostrar eso**. En la web, el aviso aparece en el flujo de mensajes y el texto se queda en la caja, listo para reenviarlo cuando pase la ventana; en la terminal, sale la línea roja `✗` de siempre. Cero cambios en los dos clientes.
+Como el hub devuelve `Result<bool, DomainError>` —`true` si todo fue bien, la hoja de error si no—, el aviso de ráfaga usa exactamente el mismo camino que "El mensaje no puede superar los 500 caracteres", solo que con su propio tipo: `BusinessRuleError`. Y ahí está el regalo de este punto para el equipo de desarrollo: **los clientes ya saben mostrar eso**. En la web, el aviso aparece en el flujo de mensajes y el texto se queda en la caja, listo para reenviarlo cuando pase la ventana; en la terminal, sale la línea roja `✗` de siempre. Cero cambios en los dos clientes.
 
 ## 8.6. Qué se limita y qué no
 
@@ -260,7 +260,7 @@ Limitar no es solo contar: hay que decidir dónde se cuenta, con qué clave, en 
 | Orden de paso | Registro → validación de campo → cuota → efectos |
 | Cubre | `SendAsync` y `EnviarPrivadoAsync`; lo demás queda fuera, documentado |
 | Apagador | `RafagaMensajes = 0` en `appsettings.json` |
-| Aviso al usuario | El mismo `string?` de los errores: web en el flujo con el texto guardado, terminal en línea roja |
+| Aviso al usuario | El mismo retorno de errores (`BusinessRuleError` con el aviso): web en el flujo con el texto guardado, terminal en línea roja |
 | Clientes | Sin cambios: el aviso viaja por el canal de errores ya existente |
 
 En el siguiente punto seguimos con menciones y avisos.
