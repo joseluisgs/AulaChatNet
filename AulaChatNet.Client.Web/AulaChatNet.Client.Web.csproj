@@ -4,17 +4,15 @@
         <TargetFramework>net11.0</TargetFramework>
         <RootNamespace>AulaChatNet.Client.Web</RootNamespace>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- Sin NoWarn de CS1591: todo el API público está documentado, así que
-             con TreatWarningsAsErrors la compilación FALLA si aparece documentación
-             XML pendiente (la convención del proyecto se autocumple, no se silencia). -->
+        <!-- Sin NoWarn de CS1591: la documentación XML es obligatoria -->
     </PropertyGroup>
 
     <!--
-      Este proyecto es solo el HOST de WebAssembly (Fase 5.1): la UI (componentes),
-      las stores y el procesador de comandos viven en la librería compartida
-      AulaChatNet.Client.Blazor.Components, que la web consume aquí y la app de escritorio
-      (WPF con BlazorWebView) consumirá allí. Aquí solo quedan el arranque, la
-      configuración y los recursos del navegador.
+      Este proyecto es solo el HOST de WebAssembly: la UI (componentes), las stores
+      y el procesador de comandos viven en la librería compartida
+      AulaChatNet.Client.Blazor.Components, que consumen la web y el escritorio
+      (WPF con BlazorWebView). Aquí solo quedan el arranque, la configuración y
+      los recursos del navegador.
     -->
 
     <ItemGroup>
@@ -41,8 +39,7 @@
     <!--
       Favicon: wwwroot/favicon.ico (copia del maestro resources/icon-app.ico).
       No hay que declarar nada: el propio SDK mete todo wwwroot\** como static
-      web asset en tiempo de evaluación, así que se sirve en /favicon.ico y sale
-      en la publicación sin MSBuild a medida.
+      web asset, así que se sirve en /favicon.ico sin MSBuild a medida.
     -->
 
 </Project>
