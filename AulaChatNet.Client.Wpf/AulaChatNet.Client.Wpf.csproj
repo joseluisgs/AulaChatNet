@@ -24,7 +24,7 @@
         <!-- Icono del .exe (mismo maestro que la terminal: resources/icon-app.ico) -->
         <ApplicationIcon>resources\icon-app.ico</ApplicationIcon>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- Sin NoWarn de CS1591: todo el API público va documentado -->
+        <!-- Sin NoWarn de CS1591: la documentación XML es obligatoria -->
     </PropertyGroup>
 
     <!--
@@ -37,6 +37,11 @@
         <!-- BlazorWebView: el control WPF que aloja componentes Razor; trae el
              runtime embebido (blazor.webview.js) y el puente JSInterop -->
         <PackageReference Include="Microsoft.AspNetCore.Components.WebView.Wpf"/>
+
+        <!-- Motor del navegador embebido (transitivo de WebView.Wpf): se
+             referencia directo para fijar su versión con CPM — sus parches
+             de seguridad son los del propio Chromium -->
+        <PackageReference Include="Microsoft.Web.WebView2"/>
 
         <!-- Bandeja del sistema: TaskbarIcon con menú contextual para minimizar
              la ventana sin matar la app (y salir SOLO desde ahí) -->

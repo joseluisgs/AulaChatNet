@@ -1,6 +1,6 @@
 <Project>
     <!--
-      Props de compilación comunes a todos los proyectos del repo (Fase 1).
+      Props de compilación comunes a todos los proyectos del repo.
       Los proyectos pueden sobreescribir (p. ej. los de test fijan IsPackable=false).
     -->
     <PropertyGroup>
@@ -9,10 +9,9 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
         <!--
-          Runtime async (.NET 11): optimización del runtime para código asincrónico.
-          La máquina de estados de cada await deja de asignar en el heap y los stack
-          traces muestran los métodos reales. Se activa por proyecto con esta línea;
-          en net11.0 no hace falta EnablePreviewFeatures. Mide antes de juzgar.
+          Runtime async (.NET 11): el runtime optimiza el código asincrónico y
+          los stack traces muestran los métodos reales. Se activa por proyecto
+          con esta línea; en net11.0 no hace falta EnablePreviewFeatures.
         -->
         <Features>$(Features);runtime-async=on</Features>
     </PropertyGroup>
