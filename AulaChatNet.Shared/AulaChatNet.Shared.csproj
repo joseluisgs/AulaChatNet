@@ -4,9 +4,7 @@
         <TargetFramework>net11.0</TargetFramework>
         <RootNamespace>AulaChatNet.Shared</RootNamespace>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- Sin NoWarn de CS1591: todo el API público está documentado, así que
-             con TreatWarningsAsErrors la compilación FALLA si aparece documentación
-             XML pendiente (la convención del proyecto se autocumple, no se silencia). -->
+        <!-- Sin NoWarn de CS1591: la documentación XML es obligatoria -->
     </PropertyGroup>
 
     <ItemGroup>

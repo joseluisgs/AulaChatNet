@@ -4,9 +4,7 @@
         <TargetFramework>net11.0</TargetFramework>
         <RootNamespace>AulaChatNet.Server</RootNamespace>
         <GenerateDocumentationFile>true</GenerateDocumentationFile>
-        <!-- Sin NoWarn de CS1591: todo el API público está documentado, así que
-             con TreatWarningsAsErrors la compilación FALLA si aparece documentación
-             XML pendiente (la convención del proyecto se autocumple, no se silencia). -->
+        <!-- Sin NoWarn de CS1591: la documentación XML es obligatoria -->
     </PropertyGroup>
 
     <ItemGroup>
@@ -15,7 +13,6 @@
         <PackageReference Include="Serilog.Sinks.Console"/>
         <PackageReference Include="Serilog.Sinks.File"/>
 
-        <!-- ════════ Persistencia (Fase 2) ════════ -->
         <!-- EF Core + SQLite: la base de datos vive en UN fichero embebido, sin servidor -->
         <PackageReference Include="Microsoft.EntityFrameworkCore"/>
         <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite"/>

@@ -23,9 +23,7 @@
     <!-- Spectre.Console: UI de terminal elegante (paneles, colores, Live) -->
     <PackageVersion Include="Spectre.Console" Version="0.57.2" />
 
-    <!-- Blazor WebAssembly (11.0.1: misma línea parcheada que SignalR.Client;
-         además fija la versión estable de Components.Web en el grafo de bUnit,
-         que como mínimo pide 11.0.0-rc.1 y si no, colgaría un rc vulnerable) -->
+    <!-- Blazor WebAssembly (11.0.1: misma línea parcheada que SignalR.Client) -->
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly" Version="11.0.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Components.WebAssembly.DevServer" Version="11.0.1" />
 
@@ -44,6 +42,11 @@
          el clásico Hardcodet lleva sin publicar desde 2013, y este es su
          relevo mantenido — trae el TaskbarIcon con menú contextual -->
     <PackageVersion Include="H.NotifyIcon.Wpf" Version="2.4.1" />
+
+    <!-- Motor del navegador embebido (WebView2): transitivo de WebView.Wpf,
+         se fija directo para poder actualizarlo — sus parches de seguridad
+         son los del propio Chromium -->
+    <PackageVersion Include="Microsoft.Web.WebView2" Version="1.0.4443.33" />
   </ItemGroup>
 
   <ItemGroup>
@@ -71,7 +74,7 @@
     <!-- EF Core alineado en 11.0.1 con la línea de ASP.NET Core/SignalR del proyecto
          (mismo parche que el resto de paquetes de plataforma de .NET 11) -->
 
-    <!-- Núcleo del ORM: DbContext, DbSets y el proveedor relacional -->
+    <!-- Núcleo del ORM: DbContext y DbSets -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="11.0.1" />
 
     <!-- Proveedor SQLite: la base de datos embebida en un solo fichero, sin servidor.
@@ -89,9 +92,14 @@
 
   <ItemGroup>
     <!-- ══════════════ Testing (NUnit, estilo Tienda) ══════════════ -->
-    <PackageVersion Include="NUnit" Version="4.6.1" />
-    <PackageVersion Include="NUnit3TestAdapter" Version="6.3.0" />
-    <PackageVersion Include="NUnit.Analyzers" Version="4.15.0" />
+    <!-- NUnit 5.1.0 (misma versión que la Tienda) -->
+    <PackageVersion Include="NUnit" Version="5.1.0" />
+    <!-- Adaptador y analizadores alineados con NUnit 5 -->
+    <PackageVersion Include="NUnit3TestAdapter" Version="6.4.0" />
+    <PackageVersion Include="NUnit.Analyzers" Version="4.17.0" />
+    <!-- FluentAssertions se queda en 7.x (decisión de la Tienda): desde la
+         8.0 la licencia pasó a la Xceed Community License, de pago para uso
+         comercial, mientras la 7 sigue siendo Apache 2.0 indefinidamente -->
     <PackageVersion Include="FluentAssertions" Version="7.2.2" />
     <PackageVersion Include="Moq" Version="4.21.0" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.10.1" />
@@ -102,6 +110,6 @@
     <PackageVersion Include="Microsoft.Reactive.Testing" Version="6.0.1" />
 
     <!-- bUnit: pruebas de componentes Blazor (los stores se prueban con NUnit solo) -->
-    <PackageVersion Include="bunit" Version="2.11.3" />
+    <PackageVersion Include="bunit" Version="2.16.3" />
   </ItemGroup>
 </Project>
